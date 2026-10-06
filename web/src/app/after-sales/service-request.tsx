@@ -16,7 +16,7 @@ export default function ServiceRequest() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     const formData = new FormData(event.currentTarget);
@@ -32,8 +32,7 @@ export default function ServiceRequest() {
     const branch = demoBranches.find((item) => item.id === branchValue || item.name === branchValue)?.name ?? demoBranches[0].name;
     const motorcycleValue = String(formData.get("motorcycle") ?? "");
     const motorcycle = motorcycles.find((item) => item.slug === motorcycleValue);
-    const serviceRecord: ServiceRecord = {
-      id: createRecordId("SRV"),
+    const serviceDetails = {
       customer: customerName,
       contact: phone || email,
       motorcycle: motorcycle ? `${motorcycle.brand} ${motorcycle.name}` : motorcycleValue,
@@ -41,15 +40,41 @@ export default function ServiceRequest() {
       service: String(formData.get("serviceType") ?? "Routine maintenance"),
       preferredDate: String(formData.get("preferredDate") ?? ""),
       odometerKm: formData.get("odometerKm") ? Number(formData.get("odometerKm")) : null,
-      status: "Requested",
-      createdAt: new Date().toISOString().slice(0, 10),
     };
 
+    let savedToDatabase = false;
     try {
-      updateAdminData((current) => ({ ...current, services: [serviceRecord, ...current.services] }));
+      const response = await fetch("/api/public/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "service", record: serviceDetails }),
+      });
+      if (response.status === 201) savedToDatabase = true;
+      else {
+        const result = await response.json() as { code?: string; error?: string };
+        if (result.code !== "DATABASE_NOT_CONFIGURED") {
+          setError(result.error ?? "Could not deliver this service request. Try again later.");
+          return;
+        }
+      }
     } catch {
-      setError("Could not save this demo request in browser storage. Please check available storage and try again.");
+      setError("Could not reach the service request endpoint. Try again later.");
       return;
+    }
+
+    if (!savedToDatabase) {
+      const serviceRecord: ServiceRecord = {
+        ...serviceDetails,
+        id: createRecordId("SRV"),
+        status: "Requested",
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      try {
+        updateAdminData((current) => ({ ...current, services: [serviceRecord, ...current.services] }));
+      } catch {
+        setError("Could not save this demo request in browser storage. Please check available storage and try again.");
+        return;
+      }
     }
 
     const destination = process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL;
@@ -65,7 +90,7 @@ export default function ServiceRequest() {
     return (
       <section className="service-request-confirmation" aria-live="polite">
         <span className="confirmation-icon"><Check aria-hidden="true" size={21} /></span>
-        <div><p className="eyebrow">REQUEST PREPARED</p><h3>{emailConfigured ? "Your email draft is ready." : "Your demo request is ready."}</h3><p>{emailConfigured ? "Send the opened email to contact the dealership. This does not confirm an appointment." : "No email or booking system is configured, so nothing was sent or saved. Contact your branch to confirm a service slot."}</p></div>
+        <div><p className="eyebrow">REQUEST PREPARED</p><h3>{emailConfigured ? "Your email draft is ready." : "Your demo request is ready."}</h3><p>{emailConfigured ? "Send the opened email to contact the dealership. This does not confirm an appointment." : "The request was saved to this browser demo only. No branch will receive it until database mode is configured."}</p></div>
         <button className="button button-outline" type="button" onClick={() => setSubmitted(false)}>Edit request</button>
       </section>
     );

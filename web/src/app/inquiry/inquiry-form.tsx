@@ -25,7 +25,7 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     const formData = new FormData(event.currentTarget);
@@ -47,22 +47,52 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
     const branch = demoBranches.find((item) => item.id === branchValue || item.name === branchValue)?.name ?? demoBranches[0].name;
     const motorcycleValue = String(formData.get("motorcycle") ?? "");
     const motorcycle = motorcycles.find((item) => item.slug === motorcycleValue);
-    const lead: LeadRecord = {
-      id: createRecordId("LEAD"),
-      customer: name,
-      contact: phone || email,
-      request: requestLabels[String(formData.get("requestType"))] ?? "Availability",
-      motorcycle: motorcycle ? `${motorcycle.brand} ${motorcycle.name}` : motorcycleValue || "Not specified",
-      branch,
-      status: "New",
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
-
+    let savedToDatabase = false;
     try {
-      updateAdminData((current) => ({ ...current, leads: [lead, ...current.leads] }));
+      const response = await fetch("/api/public/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "lead",
+          record: {
+            customer: name,
+            contact: phone || email,
+            request: requestLabels[String(formData.get("requestType"))] ?? "Availability",
+            motorcycle: motorcycle ? `${motorcycle.brand} ${motorcycle.name}` : motorcycleValue || "Not specified",
+            branch,
+          },
+        }),
+      });
+      if (response.status === 201) savedToDatabase = true;
+      else {
+        const result = await response.json() as { code?: string; error?: string };
+        if (result.code !== "DATABASE_NOT_CONFIGURED") {
+          setError(result.error ?? "Could not deliver this inquiry. Try again later.");
+          return;
+        }
+      }
     } catch {
-      setError("Could not save this demo request in browser storage. Please check available storage and try again.");
+      setError("Could not reach the request service. Try again later.");
       return;
+    }
+
+    if (!savedToDatabase) {
+      const lead: LeadRecord = {
+        id: createRecordId("LEAD"),
+        customer: name,
+        contact: phone || email,
+        request: requestLabels[String(formData.get("requestType"))] ?? "Availability",
+        motorcycle: motorcycle ? `${motorcycle.brand} ${motorcycle.name}` : motorcycleValue || "Not specified",
+        branch,
+        status: "New",
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
+      try {
+        updateAdminData((current) => ({ ...current, leads: [lead, ...current.leads] }));
+      } catch {
+        setError("Could not save this demo request in browser storage. Please check available storage and try again.");
+        return;
+      }
     }
 
     const destination = process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL;
@@ -85,7 +115,7 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
         <span className="confirmation-icon"><Check aria-hidden="true" size={22} /></span>
         <p className="eyebrow">REQUEST CHECKED</p>
         <h2>{process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL ? "Your email draft is ready." : "The demo request is ready."}</h2>
-        <p>{process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL ? "Your email app should open with the request details. Send it there to contact the dealership." : "No email or server is configured, so nothing was sent or saved. Connect a dealership email or lead service before using this with customers."}</p>
+        <p>{process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL ? "Your email app should open with the request details. Send it there to contact the dealership." : "The request was saved to this browser demo only. No staff member will see it until database mode is configured."}</p>
         <div className="confirmation-actions">
           <button type="button" className="button button-outline" onClick={() => setSubmitted(false)}>Edit request</button>
           <Link className="button button-dark" href="/">Back to motorcycles <ArrowRight aria-hidden="true" size={16} /></Link>

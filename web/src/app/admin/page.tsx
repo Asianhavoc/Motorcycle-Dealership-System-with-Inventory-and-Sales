@@ -34,8 +34,10 @@ import { motorcycles, peso } from "@/lib/motorcycles";
 import { resetAdminData, updateAdminData, useAdminData } from "@/lib/admin-store";
 
 type View = "overview" | "inventory" | "sales" | "leads" | "services";
+type DatabaseMode = "checking" | "local" | "database" | "login" | "setup";
 type EditableRecord = InventoryRecord | LeadRecord | SaleRecord | ServiceRecord;
 type ModalState = { kind: "inventory" | "sale" | "lead" | "service"; record?: EditableRecord } | null;
+const emptyAdminData: AdminData = { inventory: [], leads: [], sales: [], services: [] };
 
 const viewTitles: Record<View, { title: string; eyebrow: string }> = {
   overview: { title: "Business overview", eyebrow: "TODAY AT A GLANCE" },
@@ -50,11 +52,51 @@ const saleStatuses: SaleRecord["status"][] = ["Completed", "Pending", "Refunded"
 const serviceStatuses: ServiceRecord["status"][] = ["Requested", "Confirmed", "In progress", "Completed", "Cancelled"];
 
 export default function AdminDashboard() {
-  const data = useAdminData();
+  const localData = useAdminData();
+  const [databaseMode, setDatabaseMode] = useState<DatabaseMode>("checking");
+  const [databaseData, setDatabaseData] = useState<AdminData | null>(null);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [accessError, setAccessError] = useState("");
   const [view, setView] = useState<View>("overview");
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<ModalState>(null);
   const [toast, setToast] = useState("");
+
+  const data = databaseMode === "database" ? databaseData ?? emptyAdminData : localData;
+
+  useEffect(() => {
+    let active = true;
+    async function initializeDataMode() {
+      try {
+        const sessionResponse = await fetch("/api/admin/session", { cache: "no-store" });
+        const session = await sessionResponse.json() as { mode: "local" | "database" | "setup"; authenticated?: boolean };
+        if (!active) return;
+        if (session.mode === "local") {
+          setDatabaseMode("local");
+          return;
+        }
+        if (session.mode === "setup") {
+          setDatabaseMode("setup");
+          return;
+        }
+        if (!session.authenticated) {
+          setDatabaseMode("login");
+          return;
+        }
+        const dataResponse = await fetch("/api/admin/data", { cache: "no-store" });
+        if (!dataResponse.ok) throw new Error("Could not read the dealership database.");
+        setDatabaseData(await dataResponse.json() as AdminData);
+        setDatabaseMode("database");
+      } catch {
+        if (active) {
+          setAccessError("The admin data service could not be reached. Check MongoDB configuration and connection access.");
+          setDatabaseMode("setup");
+        }
+      }
+    }
+    void initializeDataMode();
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -97,6 +139,24 @@ export default function AdminDashboard() {
   }
 
   function updateData(updater: (current: AdminData) => AdminData) {
+    if (databaseMode === "database") {
+      const previous = data;
+      const next = updater(previous);
+      const changes = buildAdminChanges(previous, next);
+      setDatabaseData(next);
+      if (changes.length === 0) return;
+      void fetch("/api/admin/sync", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changes }),
+      }).then(async (response) => {
+        if (!response.ok) throw new Error("Database write failed.");
+      }).catch(() => {
+        setDatabaseData(previous);
+        notify("MongoDB could not save that change. Data was reverted; refresh and retry.");
+      });
+      return;
+    }
     try {
       updateAdminData(updater);
     } catch {
@@ -211,6 +271,10 @@ export default function AdminDashboard() {
   }
 
   function resetDemoData() {
+    if (databaseMode === "database") {
+      notify("Reset is disabled in database mode to protect dealership records.");
+      return;
+    }
     if (!window.confirm("Reset all admin records in this browser to the original sample dataset?")) return;
     try {
       resetAdminData();
@@ -222,16 +286,82 @@ export default function AdminDashboard() {
     notify("Sample data restored in this browser.");
   }
 
-  function exportData() {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `fieldwork-demo-data-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    notify("Browser data exported as JSON.");
+  async function exportData() {
+    try {
+      const ExcelJS = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = "Fieldwork Motors Dealer Desk";
+      workbook.created = new Date();
+      workbook.subject = "Dealership operations export";
+      workbook.title = "Fieldwork Motors Operations";
+
+      addWorkbookSheet(workbook, "Inventory", [
+        ["Record ID", "Make", "Model", "Year", "Engine", "Condition", "Category", "Branch", "Stock units", "Status", "Price PHP", "Updated"],
+        ...data.inventory.map((item) => [item.id, item.brand, item.name, item.year, item.engine, item.condition, item.category, item.branch, item.stock, item.status, item.pricePhp, item.updatedAt]),
+      ], [14, 20, 24, 10, 12, 14, 16, 28, 12, 14, 16, 14]);
+
+      addWorkbookSheet(workbook, "Sales", [
+        ["Sale ID", "Customer", "Motorcycle", "Branch", "Amount PHP", "Status", "Sale date"],
+        ...data.sales.map((item) => [item.id, item.customer, item.motorcycle, item.branch, item.amountPhp, item.status, item.soldAt]),
+      ], [16, 24, 30, 28, 18, 14, 14]);
+
+      addWorkbookSheet(workbook, "Inquiries", [
+        ["Lead ID", "Customer", "Contact", "Request", "Motorcycle", "Branch", "Status", "Created"],
+        ...data.leads.map((item) => [item.id, item.customer, item.contact, item.request, item.motorcycle, item.branch, item.status, item.createdAt]),
+      ], [16, 24, 22, 18, 30, 28, 14, 14]);
+
+      addWorkbookSheet(workbook, "Service jobs", [
+        ["Request ID", "Customer", "Contact", "Motorcycle", "Branch", "Service", "Preferred date", "Odometer km", "Status", "Created"],
+        ...data.services.map((item) => [item.id, item.customer, item.contact, item.motorcycle, item.branch, item.service, item.preferredDate, item.odometerKm ?? "", item.status, item.createdAt]),
+      ], [16, 24, 22, 30, 28, 25, 16, 16, 16, 14]);
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `fieldwork-operations-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      notify("Excel workbook exported.");
+    } catch {
+      notify("Excel export failed. Check the browser console and retry.");
+    }
   }
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAccessError("");
+    try {
+      const response = await fetch("/api/admin/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: adminPassword }),
+      });
+      if (!response.ok) {
+        const error = await response.json() as { error?: string };
+        setAccessError(error.error ?? "Sign-in failed.");
+        return;
+      }
+      const dataResponse = await fetch("/api/admin/data", { cache: "no-store" });
+      if (!dataResponse.ok) throw new Error("The database session could not load data.");
+      setDatabaseData(await dataResponse.json() as AdminData);
+      setDatabaseMode("database");
+      setAdminPassword("");
+    } catch {
+      setAccessError("Could not reach the admin API. Check this app’s server status.");
+    }
+  }
+
+  async function signOut() {
+    await fetch("/api/admin/session", { method: "DELETE" });
+    setDatabaseData(null);
+    setDatabaseMode("login");
+  }
+
+  if (databaseMode === "checking") return <AdminAccessScreen title="Connecting admin workspace" message="Checking whether this app uses local demo data or MongoDB." />;
+  if (databaseMode === "setup") return <AdminAccessScreen title="Database setup needed" message={accessError || "MongoDB is configured but admin authentication is incomplete. Set ADMIN_PASSWORD and a long ADMIN_SESSION_SECRET in the ignored .env.local file."} />;
+  if (databaseMode === "login") return <AdminLoginScreen password={adminPassword} error={accessError} onPasswordChange={setAdminPassword} onSubmit={signIn} />;
 
   return (
     <main className="admin-app">
@@ -250,16 +380,16 @@ export default function AdminDashboard() {
       <section className="admin-workspace">
         <header className="admin-workspace-topbar">
           <span>DEALER DESK <span className="crumb-divider">/</span> {view.toUpperCase()}</span>
-          <div><span className="browser-data-pill"><span className="demo-status-dot" /> LOCAL DEMO DATA</span><Link href="/">Public site <ArrowRight size={13} aria-hidden="true" /></Link></div>
+          <div>{databaseMode === "local" ? <span className="browser-data-pill"><span className="demo-status-dot" /> LOCAL DEMO DATA</span> : <button type="button" className="admin-text-action" onClick={signOut}>Sign out</button>}<Link href="/">Public site <ArrowRight size={13} aria-hidden="true" /></Link></div>
         </header>
 
         <div className="admin-workspace-content">
           <div className="admin-page-heading">
             <div><p className="eyebrow eyebrow-muted">{title.eyebrow}</p><h1>{title.title}</h1><p>Changes are saved only in this browser and are not shared with other staff.</p></div>
-            <div className="admin-heading-actions"><button type="button" className="admin-quiet-button" onClick={exportData}><Download size={15} aria-hidden="true" /> Export JSON</button><button type="button" className="admin-quiet-button" onClick={resetDemoData}><ArchiveRestore size={15} aria-hidden="true" /> Reset demo</button></div>
+            <div className="admin-heading-actions"><button type="button" className="admin-quiet-button" onClick={() => void exportData()}><Download size={15} aria-hidden="true" /> Export Excel</button><button type="button" className="admin-quiet-button" onClick={resetDemoData} disabled={databaseMode === "database"} title={databaseMode === "database" ? "Disabled while using MongoDB" : "Restore local sample records"}><ArchiveRestore size={15} aria-hidden="true" /> Reset demo</button></div>
           </div>
 
-          <div className="admin-data-notice"><Activity size={15} aria-hidden="true" /><span><strong>Prototype mode.</strong> No login, database, payment provider, or customer system is connected. The prefilled records are fictional examples.</span></div>
+          <div className="admin-data-notice"><Activity size={15} aria-hidden="true" /><span><strong>{databaseMode === "database" ? "MongoDB mode." : "Local prototype mode."}</strong> {databaseMode === "database" ? "Records are stored in the configured MongoDB database. Confirm this is a development database before testing writes." : "Records persist in this browser only; no shared database, login, payment provider, or customer system is connected. The prefilled records are fictional examples."}</span></div>
 
           {view === "overview" && <OverviewView data={data} stats={stats} setView={setView} />}
           {view === "inventory" && <InventoryView records={filteredInventory} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "inventory" })} onEdit={(record) => setModal({ kind: "inventory", record })} onDelete={(id) => removeRecord("inventory", id)} />}
@@ -273,6 +403,34 @@ export default function AdminDashboard() {
       {toast && <div className="admin-toast" role="status"><Check size={15} aria-hidden="true" /> {toast}</div>}
     </main>
   );
+}
+
+function buildAdminChanges(previous: AdminData, next: AdminData) {
+  const collectionNames = ["inventory", "leads", "sales", "services"] as const;
+  return collectionNames.flatMap((collection) => {
+    const oldRecords = previous[collection] as Array<{ id: string }>;
+    const newRecords = next[collection] as Array<{ id: string }>;
+    const oldById = new Map(oldRecords.map((record) => [record.id, record]));
+    const newById = new Map(newRecords.map((record) => [record.id, record]));
+    const changes: Array<{ collection: typeof collection; action: "insert" | "replace" | "delete"; id: string; record?: unknown }> = [];
+    for (const oldRecord of oldRecords) {
+      if (!newById.has(oldRecord.id)) changes.push({ collection, action: "delete", id: oldRecord.id });
+    }
+    for (const newRecord of newRecords) {
+      const oldRecord = oldById.get(newRecord.id);
+      if (!oldRecord) changes.push({ collection, action: "insert", id: newRecord.id, record: newRecord });
+      else if (JSON.stringify(oldRecord) !== JSON.stringify(newRecord)) changes.push({ collection, action: "replace", id: newRecord.id, record: newRecord });
+    }
+    return changes;
+  });
+}
+
+function AdminAccessScreen({ title, message }: { title: string; message: string }) {
+  return <main className="admin-gate"><section><span className="brand-mark"><Bike size={19} aria-hidden="true" /></span><p className="eyebrow eyebrow-muted">FIELDWORK DEALER DESK</p><h1>{title}</h1><p>{message}</p><Link href="/" className="button button-outline">Return to public site <ArrowRight size={14} aria-hidden="true" /></Link></section></main>;
+}
+
+function AdminLoginScreen({ password, error, onPasswordChange, onSubmit }: { password: string; error: string; onPasswordChange: (value: string) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  return <main className="admin-gate"><section><span className="brand-mark"><Bike size={19} aria-hidden="true" /></span><p className="eyebrow eyebrow-muted">DATABASE MODE</p><h1>Staff sign in</h1><p>This dashboard is connected to MongoDB. Sign in with the admin password configured on the server.</p><form className="admin-login-form" onSubmit={onSubmit}><label className="admin-form-field"><span>Admin password</span><input type="password" autoComplete="current-password" value={password} onChange={(event) => onPasswordChange(event.target.value)} required /></label>{error && <p className="form-error" role="alert">{error}</p>}<button className="admin-primary-button" type="submit">Sign in <ArrowRight size={14} aria-hidden="true" /></button></form><p className="admin-login-footnote">Credentials are checked by the server and are not stored in browser storage.</p></section></main>;
 }
 
 function adjustInventoryForSale(inventory: InventoryRecord[], sale: SaleRecord, quantityDelta: number) {
@@ -416,4 +574,22 @@ function FormField({ name, label, defaultValue, type = "text", min, max, require
 
 function SelectField({ name, label, defaultValue, options }: { name: string; label: string; defaultValue: string; options: string[] }) {
   return <label className="admin-form-field"><span>{label}</span><select name={name} defaultValue={defaultValue}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+}
+
+function addWorkbookSheet(workbook: import("exceljs").Workbook, name: string, rows: Array<Array<string | number>>, widths: number[]) {
+  const sheet = workbook.addWorksheet(name);
+  sheet.columns = widths.map((width) => ({ width }));
+  sheet.addRows(rows.map((row) => row.map((value) => safeWorkbookValue(value))));
+  sheet.views = [{ state: "frozen", ySplit: 1 }];
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: widths.length } };
+  const header = sheet.getRow(1);
+  header.height = 24;
+  header.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10 };
+  header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF173D33" } };
+  header.alignment = { vertical: "middle" };
+}
+
+function safeWorkbookValue(value: string | number) {
+  if (typeof value === "string" && /^[=+@\-]/.test(value)) return `'${value}`;
+  return value;
 }

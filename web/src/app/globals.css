@@ -3939,6 +3939,53 @@ select:focus-visible {
   font-size: 9px;
 }
 
+.admin-gate {
+  min-height: calc(100vh - 112px);
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background: #f2f5f1;
+}
+
+.admin-gate > section {
+  width: min(100%, 420px);
+  padding: 30px;
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.admin-gate > section > .brand-mark {
+  margin-bottom: 19px;
+}
+
+.admin-gate h1 {
+  margin: 8px 0;
+  color: var(--green-deep);
+  font-family: var(--font-display), sans-serif;
+  font-size: 34px;
+  font-weight: 600;
+}
+
+.admin-gate > section > p:not(.eyebrow) {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.admin-login-form {
+  margin-top: 20px;
+}
+
+.admin-login-form .admin-primary-button {
+  margin-top: 15px;
+}
+
+.admin-login-footnote {
+  margin-top: 17px;
+  color: #859087 !important;
+  font-size: 8px !important;
+}
+
 @media (max-width: 950px) {
   .admin-app {
     grid-template-columns: 68px minmax(0, 1fr);
