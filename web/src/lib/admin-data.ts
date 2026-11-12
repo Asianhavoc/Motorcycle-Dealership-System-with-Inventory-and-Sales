@@ -54,6 +54,8 @@ export type LeadRecord = {
   email?: string;
   message?: string;
   status: "New" | "Contacted" | "Qualified" | "Closed";
+  financeStatus?: "Pending" | "Approved" | "Declined";
+  convertedSaleId?: string;
   createdAt: string;
 };
 
@@ -63,6 +65,8 @@ export type SaleRecord = {
   motorcycle: string;
   branch: string;
   amountPhp: number;
+  saleType?: "Cash" | "Financing" | "Other";
+  leadId?: string;
   status: "Completed" | "Pending" | "Refunded";
   soldAt: string;
 };
@@ -143,7 +147,7 @@ export function createSampleAdminData(): AdminData {
     })),
     leads: [
       { id: "LEAD-1001", customer: "Alex Reyes", contact: "09xx xxx 1201", request: "Test ride", motorcycle: "Kawasaki Ninja 650", branch: adminBranches[1], status: "New", createdAt: dateDaysAgo(0) },
-      { id: "LEAD-1002", customer: "Jamie Cruz", contact: "09xx xxx 1202", request: "Financing", motorcycle: "Yamaha MT-07", branch: adminBranches[0], status: "Contacted", createdAt: dateDaysAgo(1) },
+      { id: "LEAD-1002", customer: "Jamie Cruz", contact: "09xx xxx 1202", request: "Financing", motorcycle: "Yamaha MT-07", branch: adminBranches[0], status: "Contacted", financeStatus: "Pending", createdAt: dateDaysAgo(1) },
       { id: "LEAD-1003", customer: "Taylor Santos", contact: "09xx xxx 1203", request: "Availability", motorcycle: "Honda Rebel 500", branch: adminBranches[2], status: "Qualified", createdAt: dateDaysAgo(2) },
       { id: "LEAD-1004", customer: "Morgan Dela Cruz", contact: "09xx xxx 1204", request: "Visit", motorcycle: "Royal Enfield Classic 350", branch: adminBranches[1], status: "New", createdAt: dateDaysAgo(4) },
     ],

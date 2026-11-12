@@ -48,7 +48,13 @@ export async function POST(request: NextRequest) {
           .findOne({ name: parsed.data.branch, isActive: true }, { projection: { _id: 1 } });
         if (!branch) return NextResponse.json({ error: "Choose an active branch or select no preference." }, { status: 409 });
       }
-      const record = { ...parsed.data, id: createRecordId("LEAD"), status: "New", createdAt: new Date().toISOString().slice(0, 10) };
+      const record = {
+        ...parsed.data,
+        ...(parsed.data.request === "Financing" ? { financeStatus: "Pending" } : {}),
+        id: createRecordId("LEAD"),
+        status: "New",
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
       await db.collection<StoredPublicRecord>("leads").insertOne({ ...record, _id: record.id });
       const notification = await sendStaffNotification({
         subject: `New dealership enquiry: ${record.request}`,

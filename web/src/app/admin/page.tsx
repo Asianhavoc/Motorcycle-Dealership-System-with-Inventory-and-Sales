@@ -40,8 +40,13 @@ import { resetAdminData, updateAdminData, useAdminData } from "@/lib/admin-store
 
 type View = "overview" | "inventory" | "sales" | "leads" | "services" | "branches" | "reservations";
 type DatabaseMode = "checking" | "local" | "database" | "login" | "setup";
-type EditableRecord = InventoryRecord | LeadRecord | SaleRecord | ServiceRecord | BranchRecord;
-type ModalState = { kind: "inventory" | "sale" | "lead" | "service" | "branch"; record?: EditableRecord } | null;
+type ModalState =
+  | { kind: "inventory"; record?: InventoryRecord }
+  | { kind: "sale"; record?: SaleRecord; sourceLead?: LeadRecord }
+  | { kind: "lead"; record?: LeadRecord }
+  | { kind: "service"; record?: ServiceRecord }
+  | { kind: "branch"; record?: BranchRecord }
+  | null;
 const emptyAdminData: AdminData = { inventory: [], leads: [], sales: [], services: [], branches: [], reservations: [] };
 
 const viewTitles: Record<View, { title: string; eyebrow: string }> = {
@@ -54,6 +59,7 @@ const viewTitles: Record<View, { title: string; eyebrow: string }> = {
   reservations: { title: "Online reservations", eyebrow: "DEPOSIT REVIEW" },
 };
 
+const requestTypes: LeadRecord["request"][] = ["Availability", "Test ride", "Financing", "Visit", "Service"];
 const requestStatuses: LeadRecord["status"][] = ["New", "Contacted", "Qualified", "Closed"];
 const saleStatuses: SaleRecord["status"][] = ["Completed", "Pending", "Refunded"];
 const serviceStatuses: ServiceRecord["status"][] = ["Requested", "Confirmed", "In progress", "Completed", "Cancelled"];
@@ -114,8 +120,8 @@ export default function AdminDashboard() {
   }, [toast]);
 
   const filteredInventory = useMemo(() => data.inventory.filter((item) => `${item.id} ${item.brand} ${item.name} ${item.engine} ${item.condition} ${item.category} ${item.mileage} ${item.color} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.inventory, search]);
-  const filteredSales = useMemo(() => data.sales.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.status} ${item.soldAt} ${item.amountPhp}`.toLowerCase().includes(search.toLowerCase())), [data.sales, search]);
-  const filteredLeads = useMemo(() => data.leads.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.message ?? ""} ${item.motorcycle} ${item.branch} ${item.request} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.leads, search]);
+  const filteredSales = useMemo(() => data.sales.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.status} ${item.saleType ?? "Cash"} ${item.leadId ?? ""} ${item.soldAt} ${item.amountPhp}`.toLowerCase().includes(search.toLowerCase())), [data.sales, search]);
+  const filteredLeads = useMemo(() => data.leads.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.message ?? ""} ${item.motorcycle} ${item.branch} ${item.request} ${item.status} ${item.financeStatus ?? ""}`.toLowerCase().includes(search.toLowerCase())), [data.leads, search]);
   const filteredServices = useMemo(() => data.services.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.motorcycle} ${item.branch} ${item.service} ${item.preferredDate} ${item.preferredTime ?? ""} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.services, search]);
   const filteredBranches = useMemo(() => data.branches.filter((item) => `${item.id} ${item.name} ${item.city} ${item.region} ${item.address} ${item.phone}`.toLowerCase().includes(search.toLowerCase())), [data.branches, search]);
   const filteredReservations = useMemo(() => data.reservations.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email} ${item.motorcycle} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.reservations, search]);
@@ -150,6 +156,19 @@ export default function AdminDashboard() {
     setToast(message);
   }
 
+  function recordSaleFromLead(lead: LeadRecord) {
+    const linkedSale = data.sales.find((sale) => sale.leadId === lead.id);
+    if (lead.convertedSaleId || linkedSale) {
+      notify("This inquiry already has a linked sale.");
+      return;
+    }
+    if (lead.request === "Financing" && lead.financeStatus !== "Approved") {
+      notify("Record finance approval before adding this inquiry to sales.");
+      return;
+    }
+    setModal({ kind: "sale", sourceLead: lead });
+  }
+
   function updateData(updater: (current: AdminData) => AdminData) {
     if (databaseMode === "database") {
       const previous = data;
@@ -182,6 +201,17 @@ export default function AdminDashboard() {
 
   function removeRecord(kind: Exclude<ModalState, null>["kind"], id: string) {
     const storageName = databaseMode === "database" ? "MongoDB" : "this browser";
+    if (kind === "lead") {
+      const lead = data.leads.find((record) => record.id === id);
+      if (lead?.convertedSaleId || data.sales.some((sale) => sale.leadId === id)) {
+        notify("This inquiry is linked to a sale and cannot be deleted. Keep it as part of the sales history.");
+        return;
+      }
+    }
+    if (kind === "sale" && data.sales.some((sale) => sale.id === id && sale.leadId)) {
+      notify("This sale is linked to an inquiry and cannot be deleted. Update its status instead.");
+      return;
+    }
     if (kind === "branch") {
       const branch = data.branches.find((record) => record.id === id);
       if (!branch) return;
@@ -298,6 +328,7 @@ export default function AdminDashboard() {
     if (!modal) return;
     const form = new FormData(event.currentTarget);
     const editing = modal.record;
+    const saleSourceLead = modal.kind === "sale" ? modal.sourceLead : undefined;
     const id = editing?.id ?? createRecordId(modal.kind === "inventory" ? "UNIT" : modal.kind === "lead" ? "LEAD" : modal.kind === "sale" ? "SALE" : modal.kind === "branch" ? "BRANCH" : "SRV");
     const today = new Date().toISOString().slice(0, 10);
 
@@ -345,32 +376,55 @@ export default function AdminDashboard() {
     }
 
     if (modal.kind === "lead") {
+      const existingLead = editing as LeadRecord | undefined;
+      const request = String(form.get("request")) as LeadRecord["request"];
+      const financeStatus = request === "Financing"
+        ? String(form.get("financeStatus") ?? "Pending") as NonNullable<LeadRecord["financeStatus"]>
+        : undefined;
       const record: LeadRecord = {
         id,
         customer: String(form.get("customer") ?? "").trim(),
         contact: String(form.get("contact") ?? "").trim(),
         email: String(form.get("email") ?? "").trim() || undefined,
         message: String(form.get("message") ?? "").trim() || undefined,
-        request: String(form.get("request")) as LeadRecord["request"],
+        request,
         motorcycle: String(form.get("motorcycle") ?? ""),
         branch: String(form.get("branch") ?? adminBranches[0]),
-        status: String(form.get("status")) as LeadRecord["status"],
+        status: existingLead?.convertedSaleId ? "Closed" : String(form.get("status")) as LeadRecord["status"],
+        ...(financeStatus ? { financeStatus } : {}),
+        ...(existingLead?.convertedSaleId ? { convertedSaleId: existingLead.convertedSaleId } : {}),
         createdAt: editing && "createdAt" in editing ? editing.createdAt : today,
       };
       updateData((current) => ({ ...current, leads: editing ? current.leads.map((item) => item.id === id ? record : item) : [record, ...current.leads] }));
     }
 
     if (modal.kind === "sale") {
+      const saleValues = editing as SaleRecord | undefined;
+      const linkedLead = saleSourceLead ? data.leads.find((lead) => lead.id === saleSourceLead.id) : undefined;
+      const saleType = String(form.get("saleType")) as NonNullable<SaleRecord["saleType"]>;
+      if (saleSourceLead) {
+        if (!linkedLead || linkedLead.convertedSaleId || data.sales.some((sale) => sale.leadId === saleSourceLead.id)) {
+          notify("This inquiry is no longer available for sale conversion. Refresh and retry.");
+          return;
+        }
+        if ((linkedLead.request === "Financing" || saleType === "Financing") && linkedLead.financeStatus !== "Approved") {
+          notify("Finance approval is required before recording this inquiry as a sale.");
+          return;
+        }
+      }
+      const leadId = saleSourceLead?.id ?? saleValues?.leadId;
       const record: SaleRecord = {
         id,
-        customer: String(form.get("customer") ?? "").trim(),
-        motorcycle: String(form.get("motorcycle") ?? ""),
-        branch: String(form.get("branch") ?? adminBranches[0]),
+        customer: String(form.get("customer") ?? saleSourceLead?.customer ?? "").trim(),
+        motorcycle: String(form.get("motorcycle") ?? saleSourceLead?.motorcycle ?? ""),
+        branch: String(form.get("branch") ?? saleSourceLead?.branch ?? adminBranches[0]),
         amountPhp: Number(form.get("amountPhp")),
+        saleType,
+        ...(leadId ? { leadId } : {}),
         status: String(form.get("status")) as SaleRecord["status"],
         soldAt: String(form.get("soldAt") ?? today),
       };
-      const previous = editing ? data.sales.find((item) => item.id === id) : undefined;
+      const previous = saleValues ? data.sales.find((item) => item.id === id) : undefined;
       const sameStockItem = previous?.motorcycle === record.motorcycle && previous.branch === record.branch;
       const consumesUnit = record.status === "Completed" && (previous?.status !== "Completed" || !sameStockItem);
       const availableAtBranch = data.inventory.some((item) => `${item.brand} ${item.name}` === record.motorcycle && item.branch === record.branch && item.status === "Available" && item.stock > 0);
@@ -379,12 +433,19 @@ export default function AdminDashboard() {
         return;
       }
       updateData((current) => {
-        const previousSale = editing ? current.sales.find((item) => item.id === id) : undefined;
+        const previousSale = saleValues ? current.sales.find((item) => item.id === id) : undefined;
         const sameStockItem = previousSale?.motorcycle === record.motorcycle && previousSale.branch === record.branch;
         let inventory = current.inventory;
         if (previousSale?.status === "Completed" && (record.status !== "Completed" || !sameStockItem)) inventory = adjustInventoryForSale(inventory, previousSale, 1);
         if (record.status === "Completed" && (previousSale?.status !== "Completed" || !sameStockItem)) inventory = adjustInventoryForSale(inventory, record, -1);
-        return { ...current, inventory, sales: editing ? current.sales.map((item) => item.id === id ? record : item) : [record, ...current.sales] };
+        return {
+          ...current,
+          inventory,
+          leads: saleSourceLead
+            ? current.leads.map((lead) => lead.id === saleSourceLead.id ? { ...lead, status: "Closed", convertedSaleId: id } : lead)
+            : current.leads,
+          sales: saleValues ? current.sales.map((item) => item.id === id ? record : item) : [record, ...current.sales],
+        };
       });
     }
 
@@ -450,7 +511,9 @@ export default function AdminDashboard() {
 
     setModal(null);
     setSearch("");
-    notify(`${editing ? "Changes saved for" : "Created"} ${id}.`);
+    notify(saleSourceLead
+      ? `Sale ${id} added to sales and inquiry ${saleSourceLead.id} closed.`
+      : `${editing ? "Changes saved for" : "Created"} ${id}.`);
   }
 
   function resetDemoData() {
@@ -488,14 +551,14 @@ export default function AdminDashboard() {
       ], [14, 20, 24, 10, 12, 14, 16, 18, 18, 42, 28, 12, 14, 16, 42, 30, 48, 14]);
 
       addWorkbookSheet(workbook, "Sales", [
-        ["Sale ID", "Customer", "Motorcycle", "Branch", "Amount PHP", "Status", "Sale date"],
-        ...data.sales.map((item) => [item.id, item.customer, item.motorcycle, item.branch, item.amountPhp, item.status, item.soldAt]),
-      ], [16, 24, 30, 28, 18, 14, 14]);
+        ["Sale ID", "Customer", "Motorcycle", "Branch", "Sale type", "Inquiry ID", "Amount PHP", "Status", "Sale date"],
+        ...data.sales.map((item) => [item.id, item.customer, item.motorcycle, item.branch, item.saleType ?? "Cash", item.leadId ?? "", item.amountPhp, item.status, item.soldAt]),
+      ], [16, 24, 30, 28, 16, 16, 18, 14, 14]);
 
       addWorkbookSheet(workbook, "Inquiries", [
-        ["Lead ID", "Customer", "Contact", "Email", "Message", "Request", "Motorcycle", "Branch", "Status", "Created"],
-        ...data.leads.map((item) => [item.id, item.customer, item.contact, item.email ?? "", item.message ?? "", item.request, item.motorcycle, item.branch, item.status, item.createdAt]),
-      ], [16, 24, 22, 28, 36, 18, 30, 28, 14, 14]);
+        ["Lead ID", "Customer", "Contact", "Email", "Message", "Request", "Finance review", "Motorcycle", "Branch", "Status", "Sale ID", "Created"],
+        ...data.leads.map((item) => [item.id, item.customer, item.contact, item.email ?? "", item.message ?? "", item.request, item.financeStatus ?? "", item.motorcycle, item.branch, item.status, item.convertedSaleId ?? "", item.createdAt]),
+      ], [16, 24, 22, 28, 36, 18, 18, 30, 28, 14, 16, 14]);
 
       addWorkbookSheet(workbook, "Service jobs", [
         ["Request ID", "Customer", "Contact", "Email", "Motorcycle", "Branch", "Service", "Preferred date", "Odometer km", "Status", "Created"],
@@ -583,7 +646,7 @@ export default function AdminDashboard() {
           {view === "overview" && <OverviewView data={data} stats={stats} setView={setView} isDatabaseMode={databaseMode === "database"} />}
           {view === "inventory" && <InventoryView records={filteredInventory} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "inventory" })} onEdit={(record) => setModal({ kind: "inventory", record })} onDelete={(id) => removeRecord("inventory", id)} canAdd={databaseMode !== "database" || data.branches.some((branch) => branch.isActive)} />}
           {view === "sales" && <SalesView records={filteredSales} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "sale" })} onEdit={(record) => setModal({ kind: "sale", record })} onDelete={(id) => removeRecord("sale", id)} />}
-          {view === "leads" && <LeadsView records={filteredLeads} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "lead" })} onEdit={(record) => setModal({ kind: "lead", record })} onDelete={(id) => removeRecord("lead", id)} />}
+          {view === "leads" && <LeadsView records={filteredLeads} sales={data.sales} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "lead" })} onEdit={(record) => setModal({ kind: "lead", record })} onDelete={(id) => removeRecord("lead", id)} onRecordSale={recordSaleFromLead} />}
           {view === "services" && <ServicesView records={filteredServices} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "service" })} onEdit={(record) => setModal({ kind: "service", record })} onDelete={(id) => removeRecord("service", id)} />}
           {view === "branches" && <BranchesView records={filteredBranches} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "branch" })} onEdit={(record) => setModal({ kind: "branch", record })} onDelete={(id) => removeRecord("branch", id)} onToggleActive={(record) => setBranchActive(record.id, !record.isActive)} />}
           {view === "reservations" && <ReservationsView records={filteredReservations} search={search} setSearch={setSearch} onAction={updateReservationStatus} />}
@@ -701,11 +764,29 @@ function InventoryView({ records, search, setSearch, onAdd, onEdit, onDelete, ca
 }
 
 function SalesView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: SaleRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: SaleRecord) => void; onDelete: (id: string) => void }) {
-  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Record sale" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Sale ID</th><th>Customer</th><th>Motorcycle</th><th>Branch</th><th>Sale date</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td>{item.customer}</td><td>{item.motorcycle}</td><td>{item.branch}</td><td>{item.soldAt}</td><td>{peso.format(item.amountPhp)}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No sales match your search." />}</div></section>;
+  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Record sale" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Sale ID</th><th>Customer</th><th>Motorcycle</th><th>Sale type</th><th>Branch</th><th>Sale date</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span>{item.leadId && <small>Inquiry {item.leadId}</small>}</td><td>{item.customer}</td><td>{item.motorcycle}</td><td>{item.saleType ?? "Cash"}</td><td>{item.branch}</td><td>{item.soldAt}</td><td>{peso.format(item.amountPhp)}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No sales match your search." />}</div></section>;
 }
 
-function LeadsView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: LeadRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: LeadRecord) => void; onDelete: (id: string) => void }) {
-  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add inquiry" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Lead ID</th><th>Customer / contact</th><th>Request</th><th>Motorcycle</th><th>Branch</th><th>Received</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}{item.email ? ` · ${item.email}` : ""}</small>{item.message && <small>{item.message}</small>}</td><td>{item.request}</td><td>{item.motorcycle}</td><td>{item.branch}</td><td>{item.createdAt}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No inquiries match your search." />}</div></section>;
+function LeadsView({ records, sales, search, setSearch, onAdd, onEdit, onDelete, onRecordSale }: { records: LeadRecord[]; sales: SaleRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: LeadRecord) => void; onDelete: (id: string) => void; onRecordSale: (record: LeadRecord) => void }) {
+  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add inquiry" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Lead ID</th><th>Customer / contact</th><th>Request</th><th>Motorcycle</th><th>Branch</th><th>Received</th><th>Status / finance</th><th>Actions</th></tr></thead><tbody>{records.map((item) => {
+    const linkedSale = sales.find((sale) => sale.leadId === item.id);
+    const saleId = item.convertedSaleId ?? linkedSale?.id;
+    const financeNeedsApproval = item.request === "Financing" && item.financeStatus !== "Approved";
+    return <tr key={item.id}>
+      <td><span className="table-primary">{item.id}</span></td>
+      <td><span className="table-primary">{item.customer}</span><small>{item.contact}{item.email ? ` · ${item.email}` : ""}</small>{item.message && <small>{item.message}</small>}</td>
+      <td>{item.request}</td><td>{item.motorcycle}</td><td>{item.branch}</td><td>{item.createdAt}</td>
+      <td><StatusBadge value={item.status} />{item.request === "Financing" && <small>Finance: {item.financeStatus ?? "Pending"}</small>}</td>
+      <td><div className="lead-actions">
+        {saleId
+          ? <span className="table-secondary">Sale {saleId}</span>
+          : financeNeedsApproval
+            ? <span className="table-secondary">Finance approval required</span>
+            : <button className="admin-text-action" type="button" onClick={() => onRecordSale(item)}>Add to sales</button>}
+        <RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} />
+      </div></td>
+    </tr>;
+  })}</tbody></table>{records.length === 0 && <EmptyTable message="No inquiries match your search." />}</div></section>;
 }
 
 function ServicesView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: ServiceRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: ServiceRecord) => void; onDelete: (id: string) => void }) {
@@ -784,7 +865,11 @@ function RecordModal({ modal, inventory, branches, databaseMode, onClose, onSubm
   const saleValues = editing as Partial<SaleRecord> | undefined;
   const serviceValues = editing as Partial<ServiceRecord> | undefined;
   const branchValues = editing as Partial<BranchRecord> | undefined;
-  const title = `${editing ? "Edit" : "Add"} ${modal.kind === "inventory" ? "motorcycle" : modal.kind === "lead" ? "inquiry" : modal.kind === "sale" ? "sale" : modal.kind === "branch" ? "branch" : "service job"}`;
+  const sourceLead = modal.kind === "sale" ? modal.sourceLead : undefined;
+  const [leadRequest, setLeadRequest] = useState<LeadRecord["request"]>(leadValues?.request ?? "Availability");
+  const title = sourceLead
+    ? "Record sale from inquiry"
+    : `${editing ? "Edit" : "Add"} ${modal.kind === "inventory" ? "motorcycle" : modal.kind === "lead" ? "inquiry" : modal.kind === "sale" ? "sale" : modal.kind === "branch" ? "branch" : "service job"}`;
   const motorcyclesInStock = [...new Set([...inventory.map((item) => `${item.brand} ${item.name}`), ...motorcycles.map((item) => `${item.brand} ${item.name}`)])];
   const selectedSaleMotorcycle = saleValues?.motorcycle ?? motorcyclesInStock[0];
   const assignedStockBranch = inventory.find((item) => `${item.brand} ${item.name}` === selectedSaleMotorcycle)?.branch;
@@ -813,13 +898,23 @@ function RecordModal({ modal, inventory, branches, databaseMode, onClose, onSubm
       <FormField name="customer" label="Customer name" defaultValue={leadValues?.customer ?? ""} maxLength={160} required /><FormField name="contact" label="Contact detail" defaultValue={leadValues?.contact ?? ""} maxLength={254} required />
       <FormField name="email" label="Email address" type="email" defaultValue={leadValues?.email ?? ""} maxLength={254} />
       <label className="admin-form-field"><span>Message</span><textarea name="message" rows={3} maxLength={1000} defaultValue={leadValues?.message ?? ""} /></label>
-      <div className="admin-form-row"><SelectField name="request" label="Inquiry type" defaultValue={leadValues?.request ?? "Availability"} options={["Availability", "Test ride", "Financing", "Visit", "Service"]} /><SelectField name="status" label="Lead status" defaultValue={leadValues?.status ?? "New"} options={requestStatuses} /></div>
+      <div className="admin-form-row"><SelectField name="request" label="Inquiry type" defaultValue={leadValues?.request ?? "Availability"} options={requestTypes} onChange={(value) => {
+        const selectedRequest = requestTypes.find((request) => request === value);
+        if (selectedRequest) setLeadRequest(selectedRequest);
+      }} /><SelectField name="status" label="Lead status" defaultValue={leadValues?.status ?? "New"} options={requestStatuses} disabled={Boolean(leadValues?.convertedSaleId)} /></div>
+      {leadValues?.convertedSaleId && <p className="admin-panel-footnote">This inquiry is linked to sale {leadValues.convertedSaleId} and will remain closed.</p>}
+      {leadRequest === "Financing" && <>
+        <SelectField name="financeStatus" label="Finance application review" defaultValue={leadValues?.financeStatus ?? "Pending"} options={["Pending", "Approved", "Declined"]} />
+        <p className="admin-panel-footnote">Record the decision received from your finance provider. This dashboard does not submit or approve loan applications.</p>
+      </>}
       <SelectField name="motorcycle" label="Motorcycle" defaultValue={leadValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><SelectField name="branch" label="Branch" defaultValue={leadValues?.branch ?? branchOptions[0] ?? ""} options={branchOptions} />
     </>}
     {modal.kind === "sale" && <>
-      <FormField name="customer" label="Customer name" defaultValue={saleValues?.customer ?? ""} maxLength={160} required /><SelectField name="motorcycle" label="Motorcycle" defaultValue={saleValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} />
+      {sourceLead && <p className="admin-panel-footnote">This sale will stay linked to inquiry {sourceLead.id}, which will be marked closed. A financing inquiry must already be approved.</p>}
+      <FormField name="customer" label="Customer name" defaultValue={saleValues?.customer ?? sourceLead?.customer ?? ""} maxLength={160} required /><SelectField name="motorcycle" label="Motorcycle" defaultValue={saleValues?.motorcycle ?? sourceLead?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} />
       <div className="admin-form-row"><FormField name="amountPhp" label="Sale amount (PHP)" type="number" min="1" max="100000000" defaultValue={saleValues?.amountPhp ?? ""} required /><FormField name="soldAt" label="Sale date" type="date" defaultValue={saleValues?.soldAt ?? new Date().toISOString().slice(0, 10)} required /></div>
-      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={saleValues?.branch ?? assignedStockBranch ?? branchOptions[0] ?? ""} options={branchOptions} /><SelectField name="status" label="Status" defaultValue={saleValues?.status ?? "Completed"} options={saleStatuses} /></div>
+      <div className="admin-form-row"><SelectField name="saleType" label="Sale type" defaultValue={saleValues?.saleType ?? (sourceLead?.request === "Financing" ? "Financing" : "Cash")} options={["Cash", "Financing", "Other"]} /><SelectField name="status" label="Status" defaultValue={saleValues?.status ?? (sourceLead ? "Pending" : "Completed")} options={saleStatuses} /></div>
+      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={saleValues?.branch ?? sourceLead?.branch ?? assignedStockBranch ?? branchOptions[0] ?? ""} options={branchOptions} /></div>
     </>}
     {modal.kind === "service" && <>
       <FormField name="customer" label="Customer name" defaultValue={serviceValues?.customer ?? ""} maxLength={160} required /><FormField name="contact" label="Contact detail" defaultValue={serviceValues?.contact ?? ""} maxLength={254} required />
@@ -842,7 +937,7 @@ function RecordModal({ modal, inventory, branches, databaseMode, onClose, onSubm
       <BranchHoursFields hours={branchValues?.hours} />
       <p className="admin-panel-footnote">All appointment slots are 60 minutes and use Asia/Manila time. Closed days never offer service bookings.</p>
     </>}
-    <p className="admin-modal-note">{databaseMode === "database" ? "This record is saved to the configured MongoDB database." : "This record is saved only in this browser."}</p><footer><button type="button" className="admin-quiet-button" onClick={onClose}>Cancel</button><button className="admin-primary-button" type="submit"><Check size={15} aria-hidden="true" /> {editing ? "Save changes" : "Create record"}</button></footer>
+    <p className="admin-modal-note">{databaseMode === "database" ? "This record is saved to the configured MongoDB database." : "This record is saved only in this browser."}</p><footer><button type="button" className="admin-quiet-button" onClick={onClose}>Cancel</button><button className="admin-primary-button" type="submit"><Check size={15} aria-hidden="true" /> {sourceLead ? "Add to sales" : editing ? "Save changes" : "Create record"}</button></footer>
   </form></section></div>;
 }
 
@@ -850,9 +945,9 @@ function FormField({ name, label, defaultValue, type = "text", min, max, maxLeng
   return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><input name={name} type={type} min={min} max={max} maxLength={maxLength} defaultValue={defaultValue} required={required} disabled={disabled} /></label>;
 }
 
-function SelectField({ name, label, defaultValue, options, required = false, disabled = false }: { name: string; label: string; defaultValue: string; options: string[]; required?: boolean; disabled?: boolean }) {
+function SelectField({ name, label, defaultValue, options, required = false, disabled = false, onChange }: { name: string; label: string; defaultValue: string; options: string[]; required?: boolean; disabled?: boolean; onChange?: (value: string) => void }) {
   const selectOptions = options.includes(defaultValue) ? options : [defaultValue, ...options];
-  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><select name={name} defaultValue={defaultValue} required={required} disabled={disabled}>{selectOptions.length ? selectOptions.map((option) => <option key={option} value={option}>{option || "Select an active branch first"}</option>) : <option value="" disabled>Select an active branch first</option>}</select></label>;
+  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><select name={name} defaultValue={defaultValue} required={required} disabled={disabled} onChange={onChange ? (event) => onChange(event.currentTarget.value) : undefined}>{selectOptions.length ? selectOptions.map((option) => <option key={option} value={option}>{option || "Select an active branch first"}</option>) : <option value="" disabled>Select an active branch first</option>}</select></label>;
 }
 
 function BranchHoursFields({ hours }: { hours?: BranchOpeningHours[] }) {

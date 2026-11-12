@@ -17,6 +17,8 @@ The app includes a PHP-priced catalogue with make/style filters, motorcycle deta
 
 All inventory, prices, locations, event concepts, finance assumptions, and local sample records are illustrative. With MongoDB configured, admin access requires an HTTP-only signed session and stores inventory, lead, sale, and service records in separate collections. Public inquiry and service forms use validated API routes, preserve the submitted contact information, suggest MongoDB inventory when available, and allow a manually entered make and model. Gallery entries store public image URLs, alt text, and optional captions; image files are not uploaded. The database is never seeded automatically. An authenticated admin can explicitly load fictional sample records only when all four collections are empty. Revenue is based on completed sale records; it is not audited financial reporting, and profit is unavailable without purchase-cost data.
 
+Financing inquiries start with a pending finance review. Staff can record an external provider's decision; approved inquiries can be added to Sales as Cash, Financing, or Other, with the sale linked to and closing the original inquiry. The dashboard does not submit loan applications or make credit decisions. Existing sale records without a sale type are displayed as Cash for compatibility.
+
 The MongoDB URI previously shared in chat contained a password. Rotate that credential before use; never commit `.env.local` or paste credentials into chat. Copy `.env.example` to `.env.local`, set `MONGODB_URI`, and keep `MONGODB_DATABASE=motorcycle_dealership_dev` for isolated testing. Restart the dev server and open `/admin` to sign in. The database connection cannot be tested until a rotated URI is entered locally.
 
 ## Production setup

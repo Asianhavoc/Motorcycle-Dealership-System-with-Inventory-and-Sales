@@ -23,6 +23,8 @@ type PreparedChange = {
 };
 
 type StoredAdminRecord = Record<string, unknown> & { _id: string };
+type StoredLeadRecord = { _id: string; request: string; financeStatus?: string; convertedSaleId?: string };
+type StoredSaleRecord = { _id: string; leadId?: string };
 type StoredBranchRecord = { _id: string; name: string };
 type StoredServiceRecord = { _id: string; branch: string; branchId?: string; bookingSlotId?: string; status: string };
 type StoredBranchReference = { _id: string; branch?: string; branchId?: string };
@@ -61,9 +63,41 @@ export async function PUT(request: NextRequest) {
     const db = client.db(getMongoDatabaseName());
     session = client.startSession();
     await session.withTransaction(async () => {
+      for (const saleChange of prepared.filter((change) => change.collection === "sales" && change.action === "insert" && typeof change.record?.leadId === "string")) {
+        const sale = saleChange.record ?? {};
+        const leadId = sale.leadId as string;
+        const lead = await db.collection<StoredLeadRecord>("leads").findOne({ _id: leadId }, { session });
+        if (!lead) throw new AdminChangeConflictError("The inquiry for this sale no longer exists.");
+        if ((lead.request === "Financing" || sale.saleType === "Financing") && lead.financeStatus !== "Approved") {
+          throw new AdminChangeConflictError("Finance approval is required before this inquiry can be added as a sale.");
+        }
+        if (lead.convertedSaleId || await db.collection<StoredSaleRecord>("sales").findOne({ leadId }, { session, projection: { _id: 1 } })) {
+          throw new AdminChangeConflictError("This inquiry already has a linked sale.");
+        }
+
+        const leadChange = prepared.find((change) => change.collection === "leads" && change.id === leadId && change.action === "replace");
+        if (!leadChange?.record) throw new AdminChangeConflictError("A sale from an inquiry must close and link that inquiry.");
+        const claim = await db.collection<StoredLeadRecord>("leads").updateOne(
+          { _id: leadId, convertedSaleId: { $exists: false } },
+          { $set: { status: "Closed", convertedSaleId: saleChange.id } },
+          { session },
+        );
+        if (claim.matchedCount !== 1) throw new AdminChangeConflictError("This inquiry was updated by another user. Refresh and retry.");
+        leadChange.record = { ...leadChange.record, status: "Closed", convertedSaleId: saleChange.id };
+      }
+
       for (const change of prepared) {
         const collection = db.collection<StoredAdminRecord>(change.collection);
         if (change.action === "delete") {
+          if (change.collection === "leads") {
+            const lead = await db.collection<StoredLeadRecord>("leads").findOne({ _id: change.id }, { session });
+            const sale = await db.collection<StoredSaleRecord>("sales").findOne({ leadId: change.id }, { session, projection: { _id: 1 } });
+            if (lead?.convertedSaleId || sale) throw new AdminChangeConflictError("This inquiry is linked to a sale and cannot be deleted.");
+          }
+          if (change.collection === "sales") {
+            const sale = await db.collection<StoredSaleRecord>("sales").findOne({ _id: change.id }, { session });
+            if (sale?.leadId) throw new AdminChangeConflictError("This sale is linked to an inquiry and cannot be deleted.");
+          }
           if (change.collection === "branches") {
             const branch = await db.collection<StoredBranchRecord>("branches").findOne({ _id: change.id }, { session });
             if (branch) {
@@ -98,6 +132,18 @@ export async function PUT(request: NextRequest) {
           continue;
         }
         let record = change.record ?? {};
+        if (change.collection === "leads") {
+          const currentLead = await db.collection<StoredLeadRecord>("leads").findOne({ _id: change.id }, { session });
+          if (currentLead?.convertedSaleId && record.convertedSaleId !== currentLead.convertedSaleId) {
+            throw new AdminChangeConflictError("The sale link for this inquiry cannot be removed.");
+          }
+        }
+        if (change.collection === "sales") {
+          const currentSale = await db.collection<StoredSaleRecord>("sales").findOne({ _id: change.id }, { session });
+          if (currentSale?.leadId && record.leadId !== currentSale.leadId) {
+            throw new AdminChangeConflictError("The inquiry link for this sale cannot be removed.");
+          }
+        }
         if (change.collection === "services") {
           const currentService = await db.collection<StoredServiceRecord>("services").findOne({ _id: change.id }, { session });
           if (currentService?.bookingSlotId) {

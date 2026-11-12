@@ -3843,7 +3843,8 @@ select:focus-visible {
 .status-available,
 .status-completed,
 .status-qualified,
-.status-confirmed {
+.status-confirmed,
+.status-approved {
   background: #e5efe7;
   color: #316448;
 }
@@ -3866,7 +3867,8 @@ select:focus-visible {
 .status-closed,
 .status-cancelled,
 .status-refunded,
-.status-sold {
+.status-sold,
+.status-declined {
   background: #f2e8e5;
   color: #8c5141;
 }
@@ -3952,6 +3954,18 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.lead-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.lead-actions .admin-text-action {
+  padding: 5px;
+  border: 1px solid var(--line);
 }
 
 .admin-record-actions button {

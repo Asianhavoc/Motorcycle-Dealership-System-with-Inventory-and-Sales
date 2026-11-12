@@ -79,6 +79,8 @@ export const leadRecordSchema = z.object({
   motorcycle: shortText,
   branch: shortText,
   status: z.enum(["New", "Contacted", "Qualified", "Closed"]),
+  financeStatus: z.enum(["Pending", "Approved", "Declined"]).optional(),
+  convertedSaleId: id.optional(),
   createdAt: date,
 }).strict();
 
@@ -88,6 +90,8 @@ export const saleRecordSchema = z.object({
   motorcycle: shortText,
   branch: shortText,
   amountPhp: z.number().positive().max(100_000_000),
+  saleType: z.enum(["Cash", "Financing", "Other"]).optional(),
+  leadId: id.optional(),
   status: z.enum(["Completed", "Pending", "Refunded"]),
   soldAt: date,
 }).strict();
