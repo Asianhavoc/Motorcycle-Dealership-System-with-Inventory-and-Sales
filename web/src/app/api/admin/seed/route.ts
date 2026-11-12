@@ -2,24 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import type { ClientSession } from "mongodb";
 import { createSampleAdminData } from "@/lib/admin-data";
 import { isValidAdminSession } from "@/lib/admin-auth";
-import { getMongoClient } from "@/lib/mongodb";
+import { getMongoClient, getMongoDatabaseName } from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const collectionNames = ["inventory", "leads", "sales", "services"] as const;
+const collectionNames = ["inventory", "leads", "sales", "services", "branches"] as const;
 type StoredSampleRecord = Record<string, unknown> & { _id: string };
 
 class DatabaseNotEmptyError extends Error {}
 
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Fictional sample data cannot be imported in production." }, { status: 403 });
+  }
   if (!isValidAdminSession(request)) return NextResponse.json({ error: "Admin session required." }, { status: 401 });
 
   const sampleData = createSampleAdminData();
   let session: ClientSession | undefined;
   try {
     const client = await getMongoClient();
-    const db = client.db(process.env.MONGODB_DATABASE || "motorcycle_dealership_dev");
+    const db = client.db(getMongoDatabaseName());
     session = client.startSession();
     await session.withTransaction(async () => {
       const counts = await Promise.all(collectionNames.map((name) => db.collection(name).countDocuments({}, { session })));

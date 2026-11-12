@@ -3,10 +3,12 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, Send } from "lucide-react";
-import { demoBranches, findMotorcycle } from "@/lib/motorcycles";
+import { findMotorcycle } from "@/lib/motorcycles";
 import { usePublicInventory } from "@/lib/use-public-inventory";
 import { createRecordId, LeadRecord } from "@/lib/admin-data";
 import { updateAdminData } from "@/lib/admin-store";
+import { usePublicBranches } from "@/lib/use-public-branches";
+import type { EmailDeliveryResult } from "@/lib/email-notifications";
 
 type InquiryFormProps = {
   defaults: { bike?: string; branch?: string; type?: string };
@@ -24,10 +26,14 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
   const requestedBike = defaults.bike ? findMotorcycle(defaults.bike) : undefined;
   const initialBikeValue = requestedBike ? `${requestedBike.brand} ${requestedBike.name}` : "";
   const { inventory, error: inventoryError } = usePublicInventory();
-  const requestedBranch = demoBranches.find((branch) => branch.id === defaults.branch || branch.name === defaults.branch);
+  const { branches, error: branchError } = usePublicBranches();
+  const requestedBranch = branches.find((branch) => branch.id === defaults.branch || branch.name === defaults.branch);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
   const [savedToDatabase, setSavedToDatabase] = useState(false);
+  const [emailNotification, setEmailNotification] = useState<EmailDeliveryResult>("not_configured");
+  const [branchSelection, setBranchSelection] = useState<string | null>(null);
+  const selectedBranchId = branchSelection ?? requestedBranch?.id ?? "";
   const [editedMotorcycleValue, setEditedMotorcycleValue] = useState<string | null>(null);
 
   const requestedInventoryBike = defaults.bike
@@ -57,13 +63,14 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
       service: "Service",
     };
     const branchValue = String(formData.get("branch") ?? "").trim();
-    const branch = demoBranches.find((item) => item.id === branchValue || item.name === branchValue)?.name ?? (branchValue || "Not specified");
+    const branch = branches.find((item) => item.id === branchValue)?.name ?? "Not specified";
     const submittedMotorcycle = String(formData.get("motorcycle") ?? "").trim();
     const motorcycle = inventory.find((item) => item.slug === submittedMotorcycle || `${item.brand} ${item.name}` === submittedMotorcycle);
     const motorcycleName = motorcycle ? `${motorcycle.brand} ${motorcycle.name}` : submittedMotorcycle || "Not specified";
     const request = requestLabels[String(formData.get("requestType"))] ?? "Availability";
     const message = String(formData.get("message") ?? "").trim();
     let persistedToDatabase = false;
+    let delivery: EmailDeliveryResult = "not_configured";
     try {
       const response = await fetch("/api/public/requests", {
         method: "POST",
@@ -81,16 +88,21 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
           },
         }),
       });
-      if (response.status === 201) persistedToDatabase = true;
-      else {
-        const result = await response.json() as { code?: string; error?: string };
-        if (result.code !== "DATABASE_NOT_CONFIGURED") {
-          setError(result.error ?? "Could not deliver this inquiry. Try again later.");
-          return;
-        }
+      const result = await response.json() as { code?: string; error?: string; notification?: EmailDeliveryResult };
+      if (response.status === 201) {
+        persistedToDatabase = true;
+        delivery = result.notification ?? "not_configured";
+      } else if (result.code !== "DATABASE_NOT_CONFIGURED" || process.env.NODE_ENV === "production") {
+        setError(result.error ?? "Could not deliver this inquiry. Try again later.");
+        return;
       }
     } catch {
       setError("Could not reach the request service. Try again later.");
+      return;
+    }
+
+    if (!persistedToDatabase && process.env.NODE_ENV === "production") {
+      setError("Live inquiry storage is not configured. Please call the dealership instead.");
       return;
     }
 
@@ -115,33 +127,19 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
       }
     }
     setSavedToDatabase(persistedToDatabase);
-
-    const destination = process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL;
-    if (destination) {
-      const details = Array.from(formData.entries())
-        .map(([key, value]) => `${key}: ${String(value)}`)
-        .join("\n");
-      const subject = encodeURIComponent(`Dealership enquiry: ${formData.get("requestType")}`);
-      window.location.href = `mailto:${destination}?subject=${subject}&body=${encodeURIComponent(details)}`;
-      setSubmitted(true);
-      return;
-    }
-
+    setEmailNotification(delivery);
     setSubmitted(true);
   }
 
   if (submitted) {
-    const emailConfigured = Boolean(process.env.NEXT_PUBLIC_DEALERSHIP_EMAIL);
     return (
       <section className="inquiry-confirmation" aria-live="polite">
         <span className="confirmation-icon"><Check aria-hidden="true" size={22} /></span>
         <p className="eyebrow">REQUEST CHECKED</p>
-        <h2>{emailConfigured ? "Your email draft is ready." : savedToDatabase ? "Your request was saved." : "Your demo request is ready."}</h2>
+        <h2>{savedToDatabase ? "Your request was saved." : "Your demo request is ready."}</h2>
         <p>{savedToDatabase
-          ? `The request was saved to MongoDB.${emailConfigured ? " An email draft is also ready; send it to contact the dealership." : ""}`
-          : emailConfigured
-            ? "Your request was saved only in this browser. Send the opened email draft to contact the dealership."
-            : "The request was saved only in this browser demo. It is not shared with dealership staff."}</p>
+          ? `The request was saved to MongoDB. ${emailNotification === "sent" ? "The dealership was notified by email." : emailNotification === "failed" ? "The email notification failed; please call the dealership to follow up." : "Staff email notifications are not configured; please call the dealership to follow up."}`
+          : "The request was saved only in this development browser demo. It is not shared with dealership staff."}</p>
         <div className="confirmation-actions">
           <button type="button" className="button button-outline" onClick={() => setSubmitted(false)}>Edit request</button>
           <Link className="button button-dark" href="/">Back to motorcycles <ArrowRight aria-hidden="true" size={16} /></Link>
@@ -167,8 +165,11 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
       </label>
       <label className="form-field">
         <span>Preferred branch (optional)</span>
-        <input name="branch" list="inquiry-branches" maxLength={160} defaultValue={requestedBranch?.name ?? defaults.branch ?? ""} placeholder="Enter a branch or leave blank" />
-        <datalist id="inquiry-branches">{demoBranches.map((branch) => <option key={branch.id} value={branch.name} />)}</datalist>
+        <select name="branch" value={selectedBranchId} onChange={(event) => setBranchSelection(event.target.value)}>
+          <option value="">No preference</option>
+          {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} · {branch.city}</option>)}
+        </select>
+        {branchError && <span className="form-error" role="status">{branchError}</span>}
       </label>
       <div className="form-two-columns">
         <label className="form-field"><span>Your name *</span><input name="name" autoComplete="name" required maxLength={100} /></label>
@@ -178,7 +179,7 @@ export default function InquiryForm({ defaults }: InquiryFormProps) {
       <label className="form-field"><span>Anything else we should know?</span><textarea name="message" rows={4} maxLength={1000} placeholder="Preferred date, questions, or riding plans" /></label>
       <label className="consent-field"><input type="checkbox" required /> <span>I agree to be contacted about this request. Do not include sensitive financial or identity documents in this form.</span></label>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <p className="form-privacy">With MongoDB configured, your request is stored for staff follow-up. Otherwise it is saved only in this browser. An email draft opens only when a dealership email is configured.</p>
+      <p className="form-privacy">Requests are stored in MongoDB for staff follow-up when the live database is available. Development-only browser demo requests are not sent to dealership staff.</p>
       <button className="button button-dark" type="submit">Prepare my request <Send aria-hidden="true" size={15} /></button>
     </form>
   );

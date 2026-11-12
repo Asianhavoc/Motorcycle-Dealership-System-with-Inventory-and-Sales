@@ -12,8 +12,10 @@ import {
   Check,
   ClipboardList,
   ContactRound,
+  CreditCard,
   Download,
   LayoutDashboard,
+  MapPin,
   Pencil,
   Plus,
   Search,
@@ -24,20 +26,23 @@ import {
 import {
   AdminData,
   adminBranches,
+  BranchRecord,
+  BranchOpeningHours,
   createRecordId,
   InventoryRecord,
   LeadRecord,
+  ReservationRecord,
   SaleRecord,
   ServiceRecord,
 } from "@/lib/admin-data";
 import { motorcycles, peso } from "@/lib/motorcycles";
 import { resetAdminData, updateAdminData, useAdminData } from "@/lib/admin-store";
 
-type View = "overview" | "inventory" | "sales" | "leads" | "services";
+type View = "overview" | "inventory" | "sales" | "leads" | "services" | "branches" | "reservations";
 type DatabaseMode = "checking" | "local" | "database" | "login" | "setup";
-type EditableRecord = InventoryRecord | LeadRecord | SaleRecord | ServiceRecord;
-type ModalState = { kind: "inventory" | "sale" | "lead" | "service"; record?: EditableRecord } | null;
-const emptyAdminData: AdminData = { inventory: [], leads: [], sales: [], services: [] };
+type EditableRecord = InventoryRecord | LeadRecord | SaleRecord | ServiceRecord | BranchRecord;
+type ModalState = { kind: "inventory" | "sale" | "lead" | "service" | "branch"; record?: EditableRecord } | null;
+const emptyAdminData: AdminData = { inventory: [], leads: [], sales: [], services: [], branches: [], reservations: [] };
 
 const viewTitles: Record<View, { title: string; eyebrow: string }> = {
   overview: { title: "Business overview", eyebrow: "TODAY AT A GLANCE" },
@@ -45,6 +50,8 @@ const viewTitles: Record<View, { title: string; eyebrow: string }> = {
   sales: { title: "Sales register", eyebrow: "TRANSACTIONS" },
   leads: { title: "Customer enquiries", eyebrow: "LEAD PIPELINE" },
   services: { title: "After-sales queue", eyebrow: "SERVICE OPERATIONS" },
+  branches: { title: "Branches & availability", eyebrow: "LOCATIONS & SCHEDULES" },
+  reservations: { title: "Online reservations", eyebrow: "DEPOSIT REVIEW" },
 };
 
 const requestStatuses: LeadRecord["status"][] = ["New", "Contacted", "Qualified", "Closed"];
@@ -70,13 +77,14 @@ export default function AdminDashboard() {
     async function initializeDataMode() {
       try {
         const sessionResponse = await fetch("/api/admin/session", { cache: "no-store" });
-        const session = await sessionResponse.json() as { mode: "local" | "database" | "setup"; authenticated?: boolean };
+        const session = await sessionResponse.json() as { mode: "local" | "database" | "setup"; authenticated?: boolean; message?: string };
         if (!active) return;
         if (session.mode === "local") {
           setDatabaseMode("local");
           return;
         }
         if (session.mode === "setup") {
+          setAccessError(session.message ?? "");
           setDatabaseMode("setup");
           return;
         }
@@ -108,7 +116,9 @@ export default function AdminDashboard() {
   const filteredInventory = useMemo(() => data.inventory.filter((item) => `${item.id} ${item.brand} ${item.name} ${item.engine} ${item.condition} ${item.category} ${item.mileage} ${item.color} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.inventory, search]);
   const filteredSales = useMemo(() => data.sales.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.status} ${item.soldAt} ${item.amountPhp}`.toLowerCase().includes(search.toLowerCase())), [data.sales, search]);
   const filteredLeads = useMemo(() => data.leads.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.message ?? ""} ${item.motorcycle} ${item.branch} ${item.request} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.leads, search]);
-  const filteredServices = useMemo(() => data.services.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.motorcycle} ${item.branch} ${item.service} ${item.preferredDate} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.services, search]);
+  const filteredServices = useMemo(() => data.services.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.motorcycle} ${item.branch} ${item.service} ${item.preferredDate} ${item.preferredTime ?? ""} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.services, search]);
+  const filteredBranches = useMemo(() => data.branches.filter((item) => `${item.id} ${item.name} ${item.city} ${item.region} ${item.address} ${item.phone}`.toLowerCase().includes(search.toLowerCase())), [data.branches, search]);
+  const filteredReservations = useMemo(() => data.reservations.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email} ${item.motorcycle} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.reservations, search]);
 
   const stats = useMemo(() => {
     const completedSales = data.sales.filter((sale) => sale.status === "Completed");
@@ -129,6 +139,7 @@ export default function AdminDashboard() {
       availableUnits,
       reservedUnits: data.inventory.filter((item) => item.status === "Reserved").reduce((sum, item) => sum + item.stock, 0),
       serviceQueue: data.services.filter((service) => service.status === "Requested" || service.status === "Confirmed" || service.status === "In progress").length,
+      pendingReservations: data.reservations.filter((reservation) => reservation.status === "Pending staff").length,
       conversion: data.leads.length ? Math.round((completedSales.length / data.leads.length) * 100) : 0,
     };
   }, [data]);
@@ -151,10 +162,14 @@ export default function AdminDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ changes }),
       }).then(async (response) => {
-        if (!response.ok) throw new Error("Database write failed.");
-      }).catch(() => {
+        if (!response.ok) {
+          const result = await response.json() as { error?: string };
+          throw new Error(result.error ?? "Database write failed.");
+        }
+      }).catch((error: unknown) => {
         setDatabaseData(previous);
-        notify("MongoDB could not save that change. Data was reverted; refresh and retry.");
+        const message = error instanceof Error ? error.message : "MongoDB could not save that change.";
+        notify(`${message} Data was reverted; refresh and retry.`);
       });
       return;
     }
@@ -167,6 +182,19 @@ export default function AdminDashboard() {
 
   function removeRecord(kind: Exclude<ModalState, null>["kind"], id: string) {
     const storageName = databaseMode === "database" ? "MongoDB" : "this browser";
+    if (kind === "branch") {
+      const branch = data.branches.find((record) => record.id === id);
+      if (!branch) return;
+      const isReferenced = data.inventory.some((record) => record.branch === branch.name)
+        || data.leads.some((record) => record.branch === branch.name)
+        || data.sales.some((record) => record.branch === branch.name)
+        || data.services.some((record) => record.branch === branch.name || record.branchId === id)
+        || data.reservations.some((record) => record.branch === branch.name);
+      if (isReferenced) {
+        notify("This branch has linked records and cannot be deleted. Deactivate it instead.");
+        return;
+      }
+    }
     if (!window.confirm(`Delete ${id}? This removes the record from ${storageName}.`)) return;
     updateData((current) => {
       const removedSale = kind === "sale" ? current.sales.find((record) => record.id === id) : undefined;
@@ -178,14 +206,68 @@ export default function AdminDashboard() {
         leads: kind === "lead" ? current.leads.filter((record) => record.id !== id) : current.leads,
         sales: kind === "sale" ? current.sales.filter((record) => record.id !== id) : current.sales,
         services: kind === "service" ? current.services.filter((record) => record.id !== id) : current.services,
+        branches: kind === "branch" ? current.branches.filter((record) => record.id !== id) : current.branches,
       };
     });
     notify(`${id} deleted from ${storageName}.`);
   }
 
+  function setBranchActive(branchId: string, isActive: boolean) {
+    updateData((current) => ({
+      ...current,
+      branches: current.branches.map((branch) => branch.id === branchId ? { ...branch, isActive } : branch),
+    }));
+    notify(isActive ? "Branch published." : "Branch unpublished; new bookings are disabled.");
+  }
+
+  async function updateReservationStatus(reservation: ReservationRecord, action: "confirm" | "cancel") {
+    const actionLabel = action === "confirm"
+      ? "confirm this paid reservation"
+      : reservation.status === "Refund pending"
+        ? "check the pending refund in Stripe"
+        : "cancel this reservation";
+    const actionDetails = action === "confirm"
+      ? "The deposit will no longer be refundable through this dashboard."
+      : reservation.status === "Refund pending"
+        ? "This checks Stripe using the same idempotent refund request."
+        : "A paid deposit will be refunded and the unit released.";
+    if (!window.confirm(`Are you sure you want to ${actionLabel}? ${actionDetails}`)) return;
+
+    try {
+      const response = await fetch("/api/admin/reservations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: reservation.id, action }),
+      });
+      const result = await response.json() as { error?: string; notification?: string; status?: string };
+      if (!response.ok) {
+        notify(result.error ?? "Could not update this reservation.");
+        return;
+      }
+      const dataResponse = await fetch("/api/admin/data", { cache: "no-store" });
+      if (!dataResponse.ok) throw new Error("Reservation updated but admin data could not be reloaded.");
+      setDatabaseData(await dataResponse.json() as AdminData);
+      const statusMessage = action === "confirm"
+        ? "Reservation confirmed."
+        : result.status === "Expired"
+          ? "Checkout expired and the inventory unit was released."
+          : result.status === "Refund pending"
+            ? "Inventory unit released; the Stripe refund is pending and needs follow-up."
+            : "Reservation cancelled and the deposit refund is complete.";
+      const emailMessage = result.notification === "failed"
+        ? " Customer email delivery failed."
+        : result.notification === "not_configured"
+          ? " Email notifications are not configured."
+          : "";
+      notify(`${statusMessage}${emailMessage}`);
+    } catch {
+      notify("Could not verify the reservation update. Refresh the dashboard before retrying.");
+    }
+  }
+
   async function loadSampleData() {
     if (databaseMode !== "database" || seeding) return;
-    const hasRecords = data.inventory.length + data.leads.length + data.sales.length + data.services.length > 0;
+    const hasRecords = data.inventory.length + data.leads.length + data.sales.length + data.services.length + data.branches.length + data.reservations.length > 0;
     if (hasRecords) {
       notify("Sample data can only be imported into an empty database.");
       return;
@@ -216,7 +298,7 @@ export default function AdminDashboard() {
     if (!modal) return;
     const form = new FormData(event.currentTarget);
     const editing = modal.record;
-    const id = editing?.id ?? createRecordId(modal.kind === "inventory" ? "UNIT" : modal.kind === "lead" ? "LEAD" : modal.kind === "sale" ? "SALE" : "SRV");
+    const id = editing?.id ?? createRecordId(modal.kind === "inventory" ? "UNIT" : modal.kind === "lead" ? "LEAD" : modal.kind === "sale" ? "SALE" : modal.kind === "branch" ? "BRANCH" : "SRV");
     const today = new Date().toISOString().slice(0, 10);
 
     if (modal.kind === "inventory") {
@@ -307,20 +389,63 @@ export default function AdminDashboard() {
     }
 
     if (modal.kind === "service") {
+      const previousService = editing as ServiceRecord | undefined;
+      const hasBookedSlot = Boolean(previousService?.bookingSlotId);
+      const selectedBranchName = String(form.get("branch") ?? previousService?.branch ?? adminBranches[0]);
       const record: ServiceRecord = {
         id,
         customer: String(form.get("customer") ?? "").trim(),
         contact: String(form.get("contact") ?? "").trim(),
         email: String(form.get("email") ?? "").trim() || undefined,
         motorcycle: String(form.get("motorcycle") ?? ""),
-        branch: String(form.get("branch") ?? adminBranches[0]),
+        branch: hasBookedSlot ? previousService?.branch ?? selectedBranchName : selectedBranchName,
+        branchId: previousService?.branchId ?? data.branches.find((branch) => branch.name === selectedBranchName)?.id,
         service: String(form.get("service") ?? "Routine maintenance"),
-        preferredDate: String(form.get("preferredDate") ?? today),
+        preferredDate: hasBookedSlot ? previousService?.preferredDate ?? today : String(form.get("preferredDate") ?? today),
+        preferredTime: previousService?.preferredTime,
+        bookingSlotId: previousService?.bookingSlotId,
         odometerKm: form.get("odometerKm") ? Number(form.get("odometerKm")) : null,
         status: String(form.get("status")) as ServiceRecord["status"],
         createdAt: editing && "createdAt" in editing ? editing.createdAt : today,
       };
       updateData((current) => ({ ...current, services: editing ? current.services.map((item) => item.id === id ? record : item) : [record, ...current.services] }));
+    }
+
+    if (modal.kind === "branch") {
+      const branchValues = editing as BranchRecord | undefined;
+      const record: BranchRecord = {
+        id,
+        name: String(form.get("name") ?? "").trim(),
+        city: String(form.get("city") ?? "").trim(),
+        region: String(form.get("region") ?? "").trim(),
+        address: String(form.get("address") ?? "").trim(),
+        phone: String(form.get("phone") ?? "").trim(),
+        email: String(form.get("email") ?? "").trim() || undefined,
+        mapUrl: String(form.get("mapUrl") ?? "").trim() || undefined,
+        isActive: form.get("isActive") === "on",
+        timezone: "Asia/Manila",
+        slotDurationMinutes: 60,
+        capacityPerSlot: Number(form.get("capacityPerSlot")),
+        hours: Array.from({ length: 7 }, (_, day) => ({
+          day,
+          openTime: String(form.get(`openTime-${day}`) ?? "09:00"),
+          closeTime: String(form.get(`closeTime-${day}`) ?? "17:00"),
+          closed: form.get(`closed-${day}`) === "on",
+        })),
+      };
+      updateData((current) => {
+        const oldName = branchValues?.name;
+        const rename = oldName && oldName !== record.name;
+        return {
+          ...current,
+          branches: editing ? current.branches.map((item) => item.id === id ? record : item) : [record, ...current.branches],
+          inventory: rename ? current.inventory.map((item) => item.branch === oldName ? { ...item, branch: record.name } : item) : current.inventory,
+          leads: rename ? current.leads.map((item) => item.branch === oldName ? { ...item, branch: record.name } : item) : current.leads,
+          sales: rename ? current.sales.map((item) => item.branch === oldName ? { ...item, branch: record.name } : item) : current.sales,
+          services: rename ? current.services.map((item) => item.branch === oldName ? { ...item, branch: record.name } : item) : current.services,
+          reservations: rename ? current.reservations.map((item) => item.branch === oldName ? { ...item, branch: record.name } : item) : current.reservations,
+        };
+      });
     }
 
     setModal(null);
@@ -422,7 +547,7 @@ export default function AdminDashboard() {
   }
 
   if (databaseMode === "checking") return <AdminAccessScreen title="Connecting admin workspace" message="Checking whether this app uses local demo data or MongoDB." />;
-  if (databaseMode === "setup") return <AdminAccessScreen title="Database setup needed" message={accessError || "MongoDB is configured but admin authentication is incomplete. Set ADMIN_PASSWORD and a long ADMIN_SESSION_SECRET in the ignored .env.local file."} />;
+  if (databaseMode === "setup") return <AdminAccessScreen title="Database setup needed" message={accessError || "Configure MongoDB and secure admin authentication in the deployment environment."} />;
   if (databaseMode === "login") return <AdminLoginScreen password={adminPassword} error={accessError} onPasswordChange={setAdminPassword} onSubmit={signIn} />;
 
   return (
@@ -435,6 +560,8 @@ export default function AdminDashboard() {
           <SideButton icon={BriefcaseBusiness} label="Sales" count={data.sales.length} active={view === "sales"} onClick={() => setView("sales")} />
           <SideButton icon={ContactRound} label="Inquiries" count={data.leads.length} active={view === "leads"} onClick={() => setView("leads")} />
           <SideButton icon={Wrench} label="After-sales" count={data.services.length} active={view === "services"} onClick={() => setView("services")} />
+          <SideButton icon={MapPin} label="Branches" count={data.branches.length} active={view === "branches"} onClick={() => setView("branches")} />
+          <SideButton icon={CreditCard} label="Reservations" count={stats.pendingReservations} active={view === "reservations"} onClick={() => setView("reservations")} />
         </div>
         <div className="admin-sidebar-bottom"><span className="demo-status-dot" /> {databaseMode === "database" ? "MONGODB · CONNECTED" : "PRIVATE TO THIS BROWSER"}</div>
       </aside>
@@ -448,27 +575,29 @@ export default function AdminDashboard() {
         <div className="admin-workspace-content">
           <div className="admin-page-heading">
             <div><p className="eyebrow eyebrow-muted">{title.eyebrow}</p><h1>{title.title}</h1><p>{databaseMode === "database" ? "Changes are saved to the configured MongoDB database and are available to staff using this database." : "Changes are saved only in this browser and are not shared with other staff."}</p></div>
-            <div className="admin-heading-actions">{databaseMode === "database" && !data.inventory.length && !data.leads.length && !data.sales.length && !data.services.length && <button type="button" className="admin-quiet-button" onClick={() => void loadSampleData()} disabled={seeding}><ArchiveRestore size={15} aria-hidden="true" /> {seeding ? "Loading samples..." : "Load sample data"}</button>}<button type="button" className="admin-quiet-button" onClick={() => void exportData()}><Download size={15} aria-hidden="true" /> Export Excel</button><button type="button" className="admin-quiet-button" onClick={resetDemoData} disabled={databaseMode === "database"} title={databaseMode === "database" ? "Disabled while using MongoDB" : "Restore local sample records"}><ArchiveRestore size={15} aria-hidden="true" /> Reset demo</button></div>
+            <div className="admin-heading-actions">{databaseMode === "database" && process.env.NODE_ENV !== "production" && !data.inventory.length && !data.leads.length && !data.sales.length && !data.services.length && !data.branches.length && !data.reservations.length && <button type="button" className="admin-quiet-button" onClick={() => void loadSampleData()} disabled={seeding}><ArchiveRestore size={15} aria-hidden="true" /> {seeding ? "Loading samples..." : "Load sample data"}</button>}<button type="button" className="admin-quiet-button" onClick={() => void exportData()}><Download size={15} aria-hidden="true" /> Export Excel</button><button type="button" className="admin-quiet-button" onClick={resetDemoData} disabled={databaseMode === "database"} title={databaseMode === "database" ? "Disabled while using MongoDB" : "Restore local sample records"}><ArchiveRestore size={15} aria-hidden="true" /> Reset demo</button></div>
           </div>
 
           <div className="admin-data-notice"><Activity size={15} aria-hidden="true" /><span><strong>{databaseMode === "database" ? "MongoDB mode." : "Local prototype mode."}</strong> {databaseMode === "database" ? "Records are stored in the configured MongoDB database. Confirm this is a development database before testing writes." : "Records persist in this browser only; no shared database, login, payment provider, or customer system is connected. The prefilled records are fictional examples."}</span></div>
 
           {view === "overview" && <OverviewView data={data} stats={stats} setView={setView} isDatabaseMode={databaseMode === "database"} />}
-          {view === "inventory" && <InventoryView records={filteredInventory} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "inventory" })} onEdit={(record) => setModal({ kind: "inventory", record })} onDelete={(id) => removeRecord("inventory", id)} />}
+          {view === "inventory" && <InventoryView records={filteredInventory} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "inventory" })} onEdit={(record) => setModal({ kind: "inventory", record })} onDelete={(id) => removeRecord("inventory", id)} canAdd={databaseMode !== "database" || data.branches.some((branch) => branch.isActive)} />}
           {view === "sales" && <SalesView records={filteredSales} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "sale" })} onEdit={(record) => setModal({ kind: "sale", record })} onDelete={(id) => removeRecord("sale", id)} />}
           {view === "leads" && <LeadsView records={filteredLeads} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "lead" })} onEdit={(record) => setModal({ kind: "lead", record })} onDelete={(id) => removeRecord("lead", id)} />}
           {view === "services" && <ServicesView records={filteredServices} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "service" })} onEdit={(record) => setModal({ kind: "service", record })} onDelete={(id) => removeRecord("service", id)} />}
+          {view === "branches" && <BranchesView records={filteredBranches} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "branch" })} onEdit={(record) => setModal({ kind: "branch", record })} onDelete={(id) => removeRecord("branch", id)} onToggleActive={(record) => setBranchActive(record.id, !record.isActive)} />}
+          {view === "reservations" && <ReservationsView records={filteredReservations} search={search} setSearch={setSearch} onAction={updateReservationStatus} />}
         </div>
       </section>
 
-      {modal && <RecordModal modal={modal} inventory={data.inventory} databaseMode={databaseMode} onClose={() => setModal(null)} onSubmit={submitRecord} />}
+      {modal && <RecordModal modal={modal} inventory={data.inventory} branches={data.branches} databaseMode={databaseMode} onClose={() => setModal(null)} onSubmit={submitRecord} />}
       {toast && <div className="admin-toast" role="status"><Check size={15} aria-hidden="true" /> {toast}</div>}
     </main>
   );
 }
 
 function buildAdminChanges(previous: AdminData, next: AdminData) {
-  const collectionNames = ["inventory", "leads", "sales", "services"] as const;
+  const collectionNames = ["inventory", "leads", "sales", "services", "branches"] as const;
   return collectionNames.flatMap((collection) => {
     const oldRecords = previous[collection] as Array<{ id: string }>;
     const newRecords = next[collection] as Array<{ id: string }>;
@@ -509,7 +638,7 @@ function SideButton({ icon: Icon, label, count, active, onClick }: { icon: typeo
   return <button className={`admin-side-button ${active ? "active" : ""}`} type="button" onClick={onClick}><Icon size={17} aria-hidden="true" /><span>{label}</span>{count !== undefined && <small>{count}</small>}</button>;
 }
 
-function OverviewView({ data, stats, setView, isDatabaseMode }: { data: AdminData; stats: { revenue: number; completedCount: number; saleCount: number; averageTicket: number; pendingSales: number; openLeads: number; newLeads: number; availableUnits: number; reservedUnits: number; serviceQueue: number; conversion: number }; setView: (view: View) => void; isDatabaseMode: boolean }) {
+function OverviewView({ data, stats, setView, isDatabaseMode }: { data: AdminData; stats: { revenue: number; completedCount: number; saleCount: number; averageTicket: number; pendingSales: number; openLeads: number; newLeads: number; availableUnits: number; reservedUnits: number; serviceQueue: number; pendingReservations: number; conversion: number }; setView: (view: View) => void; isDatabaseMode: boolean }) {
   const revenueTrend = data.sales.filter((sale) => sale.status === "Completed").reduce((total, sale) => total + sale.amountPhp, 0);
   return <>
     <div className="admin-kpi-grid">
@@ -519,6 +648,7 @@ function OverviewView({ data, stats, setView, isDatabaseMode }: { data: AdminDat
       <KpiCard icon={Bike} label="Available stock" value={String(stats.availableUnits)} sub={`${stats.reservedUnits} units reserved`} />
       <KpiCard icon={ContactRound} label="Open inquiries" value={String(stats.openLeads)} sub={`${stats.newLeads} new and awaiting follow-up`} />
       <KpiCard icon={Wrench} label="Service queue" value={String(stats.serviceQueue)} sub="Requested, confirmed, or in progress" />
+      <KpiCard icon={CreditCard} label="Paid deposits to review" value={String(stats.pendingReservations)} sub="Awaiting staff confirmation" />
     </div>
     <div className="admin-dashboard-grid">
       <section className="admin-panel revenue-panel">
@@ -539,6 +669,7 @@ function OverviewView({ data, stats, setView, isDatabaseMode }: { data: AdminDat
         <SnapshotRow label="Sales awaiting completion" value={String(stats.pendingSales)} onClick={() => setView("sales")} />
         <SnapshotRow label="Lead conversion" value={`${stats.conversion}%`} onClick={() => setView("leads")} />
         <SnapshotRow label="Upcoming/active service jobs" value={String(stats.serviceQueue)} onClick={() => setView("services")} />
+        <SnapshotRow label="Paid deposits awaiting staff" value={String(stats.pendingReservations)} onClick={() => setView("reservations")} />
         <p className="admin-panel-footnote">{isDatabaseMode ? "Conversion compares completed sales with all saved inquiries; it is directional and not cohort-based." : "Conversion uses completed-sale count divided by all saved sample leads; it is directional only."}</p>
       </section>
     </div>
@@ -557,16 +688,16 @@ function SnapshotRow({ label, value, onClick }: { label: string; value: string; 
   return <button className="snapshot-row" type="button" onClick={onClick}><span>{label}</span><strong>{value}</strong><ArrowRight size={13} aria-hidden="true" /></button>;
 }
 
-function SearchToolbar({ search, setSearch, buttonLabel, onAdd }: { search: string; setSearch: (value: string) => void; buttonLabel: string; onAdd: () => void }) {
-  return <div className="admin-table-toolbar"><label className="admin-table-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Search records</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records..." /></label><button className="admin-primary-button" type="button" onClick={onAdd}><Plus size={15} aria-hidden="true" /> {buttonLabel}</button></div>;
+function SearchToolbar({ search, setSearch, buttonLabel, onAdd, disabled = false }: { search: string; setSearch: (value: string) => void; buttonLabel: string; onAdd: () => void; disabled?: boolean }) {
+  return <div className="admin-table-toolbar"><label className="admin-table-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Search records</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records..." /></label><button className="admin-primary-button" type="button" onClick={onAdd} disabled={disabled}><Plus size={15} aria-hidden="true" /> {buttonLabel}</button></div>;
 }
 
 function RecordActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
   return <div className="admin-record-actions"><button type="button" title="Edit record" aria-label="Edit record" onClick={onEdit}><Pencil size={14} aria-hidden="true" /></button><button type="button" title="Delete record" aria-label="Delete record" onClick={onDelete}><Trash2 size={14} aria-hidden="true" /></button></div>;
 }
 
-function InventoryView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: InventoryRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: InventoryRecord) => void; onDelete: (id: string) => void }) {
-  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add motorcycle" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Motorcycle</th><th>Year / engine</th><th>Branch</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.brand} {item.name}</span><small>{item.id} · {item.condition}</small></td><td>{item.year}<small>{item.engine}</small></td><td>{item.branch}</td><td>{peso.format(item.pricePhp)}</td><td>{item.stock}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No motorcycles match your search." />}</div></section>;
+function InventoryView({ records, search, setSearch, onAdd, onEdit, onDelete, canAdd }: { records: InventoryRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: InventoryRecord) => void; onDelete: (id: string) => void; canAdd: boolean }) {
+  return <section className="admin-data-panel">{!canAdd && <p className="admin-panel-footnote">Create and publish an active branch before adding live inventory.</p>}<SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add motorcycle" onAdd={onAdd} disabled={!canAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Motorcycle</th><th>Year / engine</th><th>Branch</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.brand} {item.name}</span><small>{item.id} · {item.condition}</small></td><td>{item.year}<small>{item.engine}</small></td><td>{item.branch}</td><td>{peso.format(item.pricePhp)}</td><td>{item.stock}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No motorcycles match your search." />}</div></section>;
 }
 
 function SalesView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: SaleRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: SaleRecord) => void; onDelete: (id: string) => void }) {
@@ -578,7 +709,41 @@ function LeadsView({ records, search, setSearch, onAdd, onEdit, onDelete }: { re
 }
 
 function ServicesView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: ServiceRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: ServiceRecord) => void; onDelete: (id: string) => void }) {
-  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add service job" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Request ID</th><th>Customer / contact</th><th>Motorcycle</th><th>Service</th><th>Branch</th><th>Preferred date</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}{item.email ? ` · ${item.email}` : ""}</small></td><td>{item.motorcycle}</td><td>{item.service}{item.odometerKm !== null && <small>{item.odometerKm.toLocaleString()} km</small>}</td><td>{item.branch}</td><td>{item.preferredDate}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No service jobs match your search." />}</div></section>;
+  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add service job" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Request ID</th><th>Customer / contact</th><th>Motorcycle</th><th>Service</th><th>Branch</th><th>Appointment</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}{item.email ? ` · ${item.email}` : ""}</small></td><td>{item.motorcycle}</td><td>{item.service}{item.odometerKm !== null && <small>{item.odometerKm.toLocaleString()} km</small>}</td><td>{item.branch}</td><td>{item.preferredDate}{item.preferredTime && <small>{item.preferredTime} · Asia/Manila</small>}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No service jobs match your search." />}</div></section>;
+}
+
+function BranchesView({ records, search, setSearch, onAdd, onEdit, onDelete, onToggleActive }: { records: BranchRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: BranchRecord) => void; onDelete: (id: string) => void; onToggleActive: (record: BranchRecord) => void }) {
+  const dayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return <section className="admin-data-panel">
+    <p className="admin-panel-footnote">Publish a branch only after verifying its address and hours. Service bookings are offered only during configured hours, in 60-minute slots, Asia/Manila time.</p>
+    <SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add branch" onAdd={onAdd} />
+    <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Branch</th><th>Address / contact</th><th>Open days</th><th>Service capacity</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((branch) => {
+      const openHours = branch.hours.filter((hours) => !hours.closed);
+      return <tr key={branch.id}>
+        <td><span className="table-primary">{branch.name}</span><small>{branch.city} · {branch.region}</small></td>
+        <td>{branch.address}<small>{branch.phone}</small></td>
+        <td>{openHours.length ? openHours.map((hours) => dayLabels[hours.day]).join(", ") : "No booking hours"}<small>{openHours[0] ? `${openHours[0].openTime}–${openHours[0].closeTime}` : "Configure hours to offer slots"}</small></td>
+        <td>{branch.capacityPerSlot} booking{branch.capacityPerSlot === 1 ? "" : "s"} / hour</td>
+        <td><StatusBadge value={branch.isActive ? "Active" : "Inactive"} /></td>
+        <td><div className="admin-record-actions"><button type="button" title="Edit branch" aria-label="Edit branch" onClick={() => onEdit(branch)}><Pencil size={14} aria-hidden="true" /></button><button type="button" title={branch.isActive ? "Unpublish branch" : "Publish branch"} aria-label={branch.isActive ? "Unpublish branch" : "Publish branch"} onClick={() => onToggleActive(branch)}>{branch.isActive ? "Off" : "On"}</button><button type="button" title="Delete branch" aria-label="Delete branch" onClick={() => onDelete(branch.id)}><Trash2 size={14} aria-hidden="true" /></button></div></td>
+      </tr>;
+    })}</tbody></table>{records.length === 0 && <EmptyTable message="No branches match your search. Add a verified branch to publish it." />}</div>
+  </section>;
+}
+
+function ReservationsView({ records, search, setSearch, onAction }: { records: ReservationRecord[]; search: string; setSearch: (value: string) => void; onAction: (reservation: ReservationRecord, action: "confirm" | "cancel") => void }) {
+  return <section className="admin-data-panel">
+    <p className="admin-panel-footnote">A ₱1,000 deposit is held separately from sales revenue. Paid reservations stay refundable until staff confirms them. Cancellation releases the unit and requests a Stripe refund; pending refunds require follow-up in Stripe.</p>
+    <div className="admin-table-toolbar"><label className="admin-table-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Search reservations</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search reservations..." /></label></div>
+    <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Reservation</th><th>Customer / contact</th><th>Motorcycle</th><th>Pickup branch</th><th>Deposit</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((reservation) => <tr key={reservation.id}>
+      <td><span className="table-primary">{reservation.id}</span>{reservation.holdExpiresAt && reservation.status === "Pending payment" && <small>Hold expires {new Date(reservation.holdExpiresAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</small>}</td>
+      <td><span className="table-primary">{reservation.customer}</span><small>{reservation.contact} · {reservation.email}</small></td>
+      <td>{reservation.motorcycle}</td><td>{reservation.branch}</td><td>{peso.format(reservation.depositAmountPhp)}</td><td>{new Date(reservation.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</td><td><StatusBadge value={reservation.status} /></td>
+      <td>{reservation.status === "Pending staff" || reservation.status === "Pending payment" || reservation.status === "Refund pending"
+        ? <div className="reservation-actions">{reservation.status === "Pending staff" && <button className="admin-text-action" type="button" onClick={() => onAction(reservation, "confirm")}>Confirm</button>}<button className="admin-text-action" type="button" onClick={() => onAction(reservation, "cancel")}>{reservation.status === "Pending payment" ? "Expire / cancel" : reservation.status === "Refund pending" ? "Check refund" : "Refund & cancel"}</button></div>
+        : <span className="table-secondary">—</span>}</td>
+    </tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No reservations match your search." />}</div>
+  </section>;
 }
 
 function EmptyTable({ message }: { message: string }) {
@@ -612,17 +777,22 @@ function parseInventoryImages(rawValue: FormDataEntryValue | string) {
     });
 }
 
-function RecordModal({ modal, inventory, databaseMode, onClose, onSubmit }: { modal: Exclude<ModalState, null>; inventory: InventoryRecord[]; databaseMode: DatabaseMode; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+function RecordModal({ modal, inventory, branches, databaseMode, onClose, onSubmit }: { modal: Exclude<ModalState, null>; inventory: InventoryRecord[]; branches: BranchRecord[]; databaseMode: DatabaseMode; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const editing = modal.record;
   const inventoryValues = editing as Partial<InventoryRecord> | undefined;
   const leadValues = editing as Partial<LeadRecord> | undefined;
   const saleValues = editing as Partial<SaleRecord> | undefined;
   const serviceValues = editing as Partial<ServiceRecord> | undefined;
-  const title = `${editing ? "Edit" : "Add"} ${modal.kind === "inventory" ? "motorcycle" : modal.kind === "lead" ? "inquiry" : modal.kind === "sale" ? "sale" : "service job"}`;
+  const branchValues = editing as Partial<BranchRecord> | undefined;
+  const title = `${editing ? "Edit" : "Add"} ${modal.kind === "inventory" ? "motorcycle" : modal.kind === "lead" ? "inquiry" : modal.kind === "sale" ? "sale" : modal.kind === "branch" ? "branch" : "service job"}`;
   const motorcyclesInStock = [...new Set([...inventory.map((item) => `${item.brand} ${item.name}`), ...motorcycles.map((item) => `${item.brand} ${item.name}`)])];
   const selectedSaleMotorcycle = saleValues?.motorcycle ?? motorcyclesInStock[0];
   const assignedStockBranch = inventory.find((item) => `${item.brand} ${item.name}` === selectedSaleMotorcycle)?.branch;
-  const branchOptions = [...new Set([...adminBranches, ...inventory.map((item) => item.branch)])];
+  const branchOptions = [...new Set([
+    ...branches.filter((branch) => branch.isActive).map((branch) => branch.name),
+    ...inventory.map((item) => item.branch),
+    ...(databaseMode === "local" ? adminBranches : []),
+  ])];
   const inventoryImageEntries = (inventoryValues?.images ?? []).map((image) => `${image.url}|${image.alt}|${image.caption ?? ""}`).join("\n") || `${inventoryValues?.image ?? ""}|${inventoryValues?.imageAlt ?? ""}`;
 
   return <div className="admin-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admin-record-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title"><header><div><p className="eyebrow eyebrow-muted">{databaseMode === "database" ? "MONGODB RECORD" : "LOCAL DEMO RECORD"}</p><h2 id="admin-modal-title">{title}</h2></div><button className="admin-modal-close" type="button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></header><form onSubmit={onSubmit}>
@@ -634,7 +804,7 @@ function RecordModal({ modal, inventory, databaseMode, onClose, onSubmit }: { mo
       <div className="admin-form-row"><SelectField name="condition" label="Condition" defaultValue={inventoryValues?.condition ?? "New"} options={["New", "Pre-owned"]} /><SelectField name="category" label="Category" defaultValue={inventoryValues?.category ?? "Roadster"} options={["Roadster", "Sport", "Adventure", "Cruiser", "Scooter", "Commuter", "Other"]} /></div>
       <div className="admin-form-row"><FormField name="mileage" label="Mileage" defaultValue={inventoryValues?.mileage ?? (inventoryValues?.condition === "Pre-owned" ? "Not specified" : "Brand new")} maxLength={160} /><FormField name="color" label="Color" defaultValue={inventoryValues?.color ?? ""} maxLength={160} /></div>
       <label className="admin-form-field"><span>Description</span><textarea name="description" rows={3} maxLength={2000} defaultValue={inventoryValues?.description ?? "Contact the dealership for more information."} /></label>
-      <div className="admin-form-row"><FormField name="branch" label="Branch" defaultValue={inventoryValues?.branch ?? adminBranches[0]} maxLength={160} required /><SelectField name="status" label="Status" defaultValue={inventoryValues?.status ?? "Available"} options={["Available", "Reserved", "Sold", "Service"]} /></div>
+      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={inventoryValues?.branch ?? branchOptions[0] ?? ""} options={branchOptions} required /><SelectField name="status" label="Status" defaultValue={inventoryValues?.status ?? "Available"} options={["Available", "Reserved", "Sold", "Service"]} /></div>
       <FormField name="image" label="Primary image URL" type="url" defaultValue={inventoryValues?.image ?? motorcycles[0]?.image ?? ""} maxLength={2048} required />
       <FormField name="imageAlt" label="Primary image alt text" defaultValue={inventoryValues?.imageAlt ?? motorcycles[0]?.imageAlt ?? "Motorcycle image"} maxLength={500} required />
       <label className="admin-form-field admin-form-images"><span>Gallery images, one per line (URL|Alt text|Optional caption)</span><textarea name="images" defaultValue={inventoryImageEntries} rows={5} /><small>Use one public HTTP(S) image URL per line. The first gallery image is the primary image.</small></label>
@@ -644,31 +814,61 @@ function RecordModal({ modal, inventory, databaseMode, onClose, onSubmit }: { mo
       <FormField name="email" label="Email address" type="email" defaultValue={leadValues?.email ?? ""} maxLength={254} />
       <label className="admin-form-field"><span>Message</span><textarea name="message" rows={3} maxLength={1000} defaultValue={leadValues?.message ?? ""} /></label>
       <div className="admin-form-row"><SelectField name="request" label="Inquiry type" defaultValue={leadValues?.request ?? "Availability"} options={["Availability", "Test ride", "Financing", "Visit", "Service"]} /><SelectField name="status" label="Lead status" defaultValue={leadValues?.status ?? "New"} options={requestStatuses} /></div>
-      <SelectField name="motorcycle" label="Motorcycle" defaultValue={leadValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><SelectField name="branch" label="Branch" defaultValue={leadValues?.branch ?? adminBranches[0]} options={branchOptions} />
+      <SelectField name="motorcycle" label="Motorcycle" defaultValue={leadValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><SelectField name="branch" label="Branch" defaultValue={leadValues?.branch ?? branchOptions[0] ?? ""} options={branchOptions} />
     </>}
     {modal.kind === "sale" && <>
       <FormField name="customer" label="Customer name" defaultValue={saleValues?.customer ?? ""} maxLength={160} required /><SelectField name="motorcycle" label="Motorcycle" defaultValue={saleValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} />
       <div className="admin-form-row"><FormField name="amountPhp" label="Sale amount (PHP)" type="number" min="1" max="100000000" defaultValue={saleValues?.amountPhp ?? ""} required /><FormField name="soldAt" label="Sale date" type="date" defaultValue={saleValues?.soldAt ?? new Date().toISOString().slice(0, 10)} required /></div>
-      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={saleValues?.branch ?? assignedStockBranch ?? adminBranches[0]} options={branchOptions} /><SelectField name="status" label="Status" defaultValue={saleValues?.status ?? "Completed"} options={saleStatuses} /></div>
+      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={saleValues?.branch ?? assignedStockBranch ?? branchOptions[0] ?? ""} options={branchOptions} /><SelectField name="status" label="Status" defaultValue={saleValues?.status ?? "Completed"} options={saleStatuses} /></div>
     </>}
     {modal.kind === "service" && <>
       <FormField name="customer" label="Customer name" defaultValue={serviceValues?.customer ?? ""} maxLength={160} required /><FormField name="contact" label="Contact detail" defaultValue={serviceValues?.contact ?? ""} maxLength={254} required />
       <FormField name="email" label="Email address" type="email" defaultValue={serviceValues?.email ?? ""} maxLength={254} />
       <SelectField name="motorcycle" label="Motorcycle" defaultValue={serviceValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><FormField name="service" label="Service required" defaultValue={serviceValues?.service ?? "Routine maintenance"} maxLength={160} required />
-      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={serviceValues?.branch ?? adminBranches[0]} options={branchOptions} /><FormField name="preferredDate" label="Preferred date" type="date" defaultValue={serviceValues?.preferredDate ?? new Date().toISOString().slice(0, 10)} required /></div>
+      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={serviceValues?.branch ?? branchOptions[0] ?? ""} options={branchOptions} disabled={Boolean(serviceValues?.bookingSlotId)} /><FormField name="preferredDate" label="Preferred date" type="date" defaultValue={serviceValues?.preferredDate ?? new Date().toISOString().slice(0, 10)} required disabled={Boolean(serviceValues?.bookingSlotId)} /></div>
+      {serviceValues?.bookingSlotId && <p className="admin-panel-footnote">The booked branch and time are locked to preserve live slot availability. Cancel this appointment to release its time slot.</p>}
       <div className="admin-form-row"><FormField name="odometerKm" label="Odometer (km)" type="number" min="0" defaultValue={serviceValues?.odometerKm ?? ""} /><SelectField name="status" label="Status" defaultValue={serviceValues?.status ?? "Requested"} options={serviceStatuses} /></div>
+    </>}
+    {modal.kind === "branch" && <>
+      <FormField name="name" label="Branch name" defaultValue={branchValues?.name ?? ""} maxLength={160} required />
+      <div className="admin-form-row"><FormField name="city" label="City" defaultValue={branchValues?.city ?? ""} maxLength={160} required /><FormField name="region" label="Region" defaultValue={branchValues?.region ?? ""} maxLength={160} required /></div>
+      <FormField name="address" label="Street address" defaultValue={branchValues?.address ?? ""} maxLength={160} required />
+      <div className="admin-form-row"><FormField name="phone" label="Branch phone" type="tel" defaultValue={branchValues?.phone ?? ""} maxLength={254} required /><FormField name="email" label="Branch email" type="email" defaultValue={branchValues?.email ?? ""} maxLength={254} /></div>
+      <FormField name="mapUrl" label="Map URL (optional)" type="url" defaultValue={branchValues?.mapUrl ?? ""} maxLength={2048} />
+      <div className="admin-form-row">
+        <SelectField name="capacityPerSlot" label="Service capacity per hour" defaultValue={String(branchValues?.capacityPerSlot ?? 1)} options={["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]} />
+        <label className="admin-form-field admin-branch-publish"><span>Publish branch on website</span><input name="isActive" type="checkbox" defaultChecked={branchValues?.isActive ?? false} /></label>
+      </div>
+      <BranchHoursFields hours={branchValues?.hours} />
+      <p className="admin-panel-footnote">All appointment slots are 60 minutes and use Asia/Manila time. Closed days never offer service bookings.</p>
     </>}
     <p className="admin-modal-note">{databaseMode === "database" ? "This record is saved to the configured MongoDB database." : "This record is saved only in this browser."}</p><footer><button type="button" className="admin-quiet-button" onClick={onClose}>Cancel</button><button className="admin-primary-button" type="submit"><Check size={15} aria-hidden="true" /> {editing ? "Save changes" : "Create record"}</button></footer>
   </form></section></div>;
 }
 
-function FormField({ name, label, defaultValue, type = "text", min, max, maxLength, required = false }: { name: string; label: string; defaultValue: string | number; type?: string; min?: string; max?: string; maxLength?: number; required?: boolean }) {
-  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><input name={name} type={type} min={min} max={max} maxLength={maxLength} defaultValue={defaultValue} required={required} /></label>;
+function FormField({ name, label, defaultValue, type = "text", min, max, maxLength, required = false, disabled = false }: { name: string; label: string; defaultValue: string | number; type?: string; min?: string; max?: string; maxLength?: number; required?: boolean; disabled?: boolean }) {
+  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><input name={name} type={type} min={min} max={max} maxLength={maxLength} defaultValue={defaultValue} required={required} disabled={disabled} /></label>;
 }
 
-function SelectField({ name, label, defaultValue, options }: { name: string; label: string; defaultValue: string; options: string[] }) {
+function SelectField({ name, label, defaultValue, options, required = false, disabled = false }: { name: string; label: string; defaultValue: string; options: string[]; required?: boolean; disabled?: boolean }) {
   const selectOptions = options.includes(defaultValue) ? options : [defaultValue, ...options];
-  return <label className="admin-form-field"><span>{label}</span><select name={name} defaultValue={defaultValue}>{selectOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><select name={name} defaultValue={defaultValue} required={required} disabled={disabled}>{selectOptions.length ? selectOptions.map((option) => <option key={option} value={option}>{option || "Select an active branch first"}</option>) : <option value="" disabled>Select an active branch first</option>}</select></label>;
+}
+
+function BranchHoursFields({ hours }: { hours?: BranchOpeningHours[] }) {
+  const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  return <fieldset className="admin-branch-hours">
+    <legend>Weekly opening hours</legend>
+    {days.map((day, index) => {
+      const current = hours?.find((item) => item.day === index);
+      return <div className="admin-branch-hours-row" key={day}>
+        <strong>{day}</strong>
+        <label><input name={`closed-${index}`} type="checkbox" defaultChecked={current?.closed ?? true} /> Closed</label>
+        <input aria-label={`${day} opening time`} name={`openTime-${index}`} type="time" defaultValue={current?.openTime ?? "09:00"} />
+        <input aria-label={`${day} closing time`} name={`closeTime-${index}`} type="time" defaultValue={current?.closeTime ?? "17:00"} />
+      </div>;
+    })}
+  </fieldset>;
 }
 
 function addWorkbookSheet(workbook: import("exceljs").Workbook, name: string, rows: Array<Array<string | number>>, widths: number[]) {

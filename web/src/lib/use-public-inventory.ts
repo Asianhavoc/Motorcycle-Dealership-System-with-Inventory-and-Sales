@@ -21,7 +21,9 @@ function toMotorcycleOption(value: unknown): PublicMotorcycleOption | null {
 }
 
 export function usePublicInventory() {
-  const [inventory, setInventory] = useState<PublicMotorcycleOption[]>(() => motorcycles.map(({ slug, brand, name }) => ({ slug, brand, name })));
+  const [inventory, setInventory] = useState<PublicMotorcycleOption[]>(() => process.env.NODE_ENV === "production"
+    ? []
+    : motorcycles.map(({ slug, brand, name }) => ({ slug, brand, name })));
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -32,7 +34,13 @@ export function usePublicInventory() {
         const response = await fetch("/api/public/inventory", { cache: "no-store" });
         const payload: unknown = await response.json();
         if (!isRecord(payload)) throw new Error("Inventory response was invalid.");
-        if (payload.code === "DATABASE_NOT_CONFIGURED") return;
+        if (payload.code === "DATABASE_NOT_CONFIGURED") {
+          if (process.env.NODE_ENV === "production" && active) {
+            setInventory([]);
+            setError("Live motorcycle inventory is not configured yet.");
+          }
+          return;
+        }
         if (!response.ok) throw new Error("Inventory could not be loaded.");
         if (!Array.isArray(payload.motorcycles)) throw new Error("Inventory response was missing motorcycles.");
 

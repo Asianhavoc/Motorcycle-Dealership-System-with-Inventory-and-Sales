@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ClientSession, Collection } from "mongodb";
+import type { ClientSession } from "mongodb";
 import { isValidAdminSession } from "@/lib/admin-auth";
-import { adminSyncSchema, inventoryRecordSchema, leadRecordSchema, saleRecordSchema, serviceRecordSchema } from "@/lib/admin-validation";
-import { getMongoClient } from "@/lib/mongodb";
+import { adminSyncSchema, branchRecordSchema, inventoryRecordSchema, leadRecordSchema, saleRecordSchema, serviceRecordSchema } from "@/lib/admin-validation";
+import { getMongoClient, getMongoDatabaseName } from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,16 +12,24 @@ const recordSchemas = {
   leads: leadRecordSchema,
   sales: saleRecordSchema,
   services: serviceRecordSchema,
+  branches: branchRecordSchema,
 } as const;
 
 type PreparedChange = {
-  collection: "inventory" | "leads" | "sales" | "services";
+  collection: "inventory" | "leads" | "sales" | "services" | "branches";
   action: "insert" | "replace" | "delete";
   id: string;
   record?: Record<string, unknown>;
 };
 
 type StoredAdminRecord = Record<string, unknown> & { _id: string };
+type StoredBranchRecord = { _id: string; name: string };
+type StoredServiceRecord = { _id: string; branch: string; branchId?: string; bookingSlotId?: string; status: string };
+type StoredBranchReference = { _id: string; branch?: string; branchId?: string };
+type StoredReservationReference = { _id: string; inventoryId?: string; branch?: string; branchId?: string };
+type StoredServiceSlotLock = { _id: string; serviceId: string };
+
+class AdminChangeConflictError extends Error {}
 
 export async function PUT(request: NextRequest) {
   if (!isValidAdminSession(request)) return NextResponse.json({ error: "Admin session required." }, { status: 401 });
@@ -50,16 +58,74 @@ export async function PUT(request: NextRequest) {
   let session: ClientSession | undefined;
   try {
     const client = await getMongoClient();
-    const db = client.db(process.env.MONGODB_DATABASE || "motorcycle_dealership_dev");
+    const db = client.db(getMongoDatabaseName());
     session = client.startSession();
     await session.withTransaction(async () => {
       for (const change of prepared) {
-        const collection = db.collection<StoredAdminRecord>(change.collection) as Collection<StoredAdminRecord>;
+        const collection = db.collection<StoredAdminRecord>(change.collection);
         if (change.action === "delete") {
+          if (change.collection === "branches") {
+            const branch = await db.collection<StoredBranchRecord>("branches").findOne({ _id: change.id }, { session });
+            if (branch) {
+              const inventoryReference = await db.collection<StoredBranchReference>("inventory").findOne({ branch: branch.name }, { session, projection: { _id: 1 } });
+              const leadReference = await db.collection<StoredBranchReference>("leads").findOne({ branch: branch.name }, { session, projection: { _id: 1 } });
+              const saleReference = await db.collection<StoredBranchReference>("sales").findOne({ branch: branch.name }, { session, projection: { _id: 1 } });
+              const serviceReference = await db.collection<StoredServiceRecord>("services")
+                .findOne({ $or: [{ branch: branch.name }, { branchId: change.id }] }, { session, projection: { _id: 1 } });
+              const reservationReference = await db.collection<StoredReservationReference>("reservations")
+                .findOne({ $or: [{ branch: branch.name }, { branchId: change.id }] }, { session, projection: { _id: 1 } });
+              const slotReference = await db.collection<StoredServiceSlotLock>("service_slot_locks").findOne({ branchId: change.id }, { session, projection: { _id: 1 } });
+              if (inventoryReference || leadReference || saleReference || serviceReference || reservationReference || slotReference) {
+                throw new AdminChangeConflictError("This branch has linked records or bookings. Deactivate it instead of deleting it.");
+              }
+            }
+          }
+          if (change.collection === "inventory") {
+            const reservation = await db.collection<StoredReservationReference>("reservations")
+              .findOne({ inventoryId: change.id }, { session, projection: { _id: 1 } });
+            if (reservation) throw new AdminChangeConflictError("This motorcycle has reservation history and cannot be deleted.");
+          }
+          if (change.collection === "services") {
+            const service = await db.collection<StoredServiceRecord>("services").findOne({ _id: change.id }, { session });
+            if (service?.bookingSlotId) {
+              await db.collection<StoredServiceSlotLock>("service_slot_locks").deleteOne(
+                { _id: service.bookingSlotId, serviceId: change.id },
+                { session },
+              );
+            }
+          }
           await collection.deleteOne({ _id: change.id }, { session });
           continue;
         }
-        const document = { ...change.record, _id: change.id };
+        let record = change.record ?? {};
+        if (change.collection === "services") {
+          const currentService = await db.collection<StoredServiceRecord>("services").findOne({ _id: change.id }, { session });
+          if (currentService?.bookingSlotId) {
+            const isTerminal = record.status === "Completed" || record.status === "Cancelled";
+            const wasTerminal = currentService.status === "Completed" || currentService.status === "Cancelled";
+            if (wasTerminal && !isTerminal) {
+              throw new AdminChangeConflictError("A completed or cancelled appointment cannot be reactivated. Create a new service request instead.");
+            }
+            const branchUpdate = prepared.find((item) => item.collection === "branches" && item.id === currentService.branchId && item.action === "replace");
+            const branchName = branchUpdate?.record?.name;
+            if (record.branch !== currentService.branch && (typeof branchName !== "string" || record.branch !== branchName)) {
+              throw new AdminChangeConflictError("The branch for an existing appointment cannot be changed here. Cancel it and create a new request.");
+            }
+            record = {
+              ...record,
+              branch: typeof branchName === "string" ? branchName : currentService.branch,
+              branchId: currentService.branchId,
+              bookingSlotId: currentService.bookingSlotId,
+            };
+            if (isTerminal) {
+              await db.collection<StoredServiceSlotLock>("service_slot_locks").deleteOne(
+                { _id: currentService.bookingSlotId, serviceId: change.id },
+                { session },
+              );
+            }
+          }
+        }
+        const document = { ...record, _id: change.id };
         if (change.action === "insert") await collection.insertOne(document, { session });
         else {
           const result = await collection.replaceOne({ _id: change.id }, document, { session });
@@ -68,7 +134,10 @@ export async function PUT(request: NextRequest) {
       }
     });
     return NextResponse.json({ saved: prepared.length });
-  } catch {
+  } catch (error) {
+    if (error instanceof AdminChangeConflictError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     return NextResponse.json({ error: "MongoDB could not save these changes. Refresh the admin data and try again." }, { status: 503 });
   } finally {
     await session?.endSession();

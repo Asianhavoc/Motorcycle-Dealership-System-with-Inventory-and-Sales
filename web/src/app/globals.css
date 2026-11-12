@@ -1240,6 +1240,100 @@ select:focus-visible {
   gap: 9px;
 }
 
+.reservation-form {
+  padding: 18px;
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.reservation-form > div,
+.reservation-form > p,
+.reservation-form > .consent-field,
+.reservation-form > .form-error,
+.reservation-form > button,
+.reservation-form > small {
+  grid-column: 1 / -1;
+}
+
+.reservation-form h2 {
+  margin: 5px 0 7px;
+  color: var(--green);
+  font-family: var(--font-display), sans-serif;
+  font-size: 25px;
+  font-weight: 600;
+}
+
+.reservation-form > p {
+  margin: 0 0 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.reservation-form > p strong {
+  color: var(--green);
+}
+
+.reservation-form .button {
+  margin-top: 14px;
+  justify-content: center;
+}
+
+.reservation-form > small {
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.reservation-unavailable {
+  display: block;
+}
+
+.reservation-unavailable p:last-child {
+  margin-top: 8px;
+}
+
+.reservation-complete-page {
+  min-height: 64vh;
+  padding: 80px 20px;
+  display: grid;
+  place-items: center;
+  background: var(--paper);
+}
+
+.reservation-complete-page > section {
+  width: min(100%, 620px);
+  padding: clamp(24px, 5vw, 48px);
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.reservation-complete-page h1 {
+  margin: 10px 0 12px;
+  color: var(--green-deep);
+  font-family: var(--font-display), sans-serif;
+  font-size: clamp(35px, 5vw, 54px);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.reservation-complete-status {
+  min-height: 45px;
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.reservation-complete-page .button {
+  display: inline-flex;
+}
+
 .button-outline {
   border: 1px solid #b9c6bc;
   background: transparent;
@@ -1937,6 +2031,16 @@ select:focus-visible {
   background: white;
 }
 
+.service-request-form select:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.service-request-form .button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .service-form-heading {
   margin-bottom: 18px;
   display: flex;
@@ -2000,6 +2104,10 @@ select:focus-visible {
   gap: 18px;
   border: 1px solid var(--line);
   background: white;
+}
+
+.service-request-confirmation .confirmation-icon {
+  flex: 0 0 auto;
 }
 
 .service-request-confirmation > div {

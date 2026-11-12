@@ -5,7 +5,10 @@ export const ADMIN_COOKIE_NAME = "fieldwork_admin_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 8;
 
 export function isAdminAuthConfigured() {
-  return Boolean(process.env.ADMIN_PASSWORD && process.env.ADMIN_SESSION_SECRET && process.env.ADMIN_SESSION_SECRET.length >= 32);
+  const password = process.env.ADMIN_PASSWORD;
+  const secret = process.env.ADMIN_SESSION_SECRET;
+  const productionPasswordIsStrongEnough = process.env.NODE_ENV !== "production" || Boolean(password && password.length >= 16);
+  return Boolean(password && productionPasswordIsStrongEnough && secret && secret.length >= 32);
 }
 
 export function verifyAdminPassword(candidate: unknown) {

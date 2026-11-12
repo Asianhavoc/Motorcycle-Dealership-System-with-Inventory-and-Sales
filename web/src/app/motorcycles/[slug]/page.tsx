@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, Gauge, MapPin, ShieldCheck } from "lucide-react";
 import { notFound } from "next/navigation";
 import MotorcycleGallery from "@/components/motorcycle-gallery";
+import ReservationForm from "./reservation-form";
 import { getStorefrontMotorcycle } from "@/lib/storefront-inventory";
 import { peso } from "@/lib/motorcycles";
 
@@ -65,6 +66,7 @@ export default async function MotorcyclePage({ params }: MotorcyclePageProps) {
               Request a test ride
             </Link>
           </div>
+          {!isSample && motorcycle.inventoryId && motorcycle.branch && <ReservationForm inventoryId={motorcycle.inventoryId} motorcycleName={`${motorcycle.brand} ${motorcycle.name}`} inventoryBranch={motorcycle.branch} />}
           <div className="detail-trust"><ShieldCheck aria-hidden="true" size={17} /> Ask the dealer to confirm current price, unit condition, warranty, and branch availability.</div>
         </div>
       </section>

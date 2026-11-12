@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 
 export default function Home() {
   const databaseConfigured = isMongoConfigured();
+  const showDemoInventory = process.env.NODE_ENV !== "production" && !databaseConfigured;
 
   return (
     <main>
@@ -38,7 +39,7 @@ export default function Home() {
       </section>
 
       <HomeCatalogue
-        initialMotorcycles={databaseConfigured ? [] : motorcycles}
+        initialMotorcycles={showDemoInventory ? motorcycles : []}
         databaseConfigured={databaseConfigured}
       />
 
@@ -52,7 +53,9 @@ export default function Home() {
       <div className="demo-disclosure">
         {databaseConfigured
           ? "Prices and availability reflect current public inventory and should be confirmed with the dealership."
-          : "Sample motorcycle listings and prices are for demonstration only. Confirm current price and availability with your dealership."}
+          : showDemoInventory
+            ? "Sample motorcycle listings and prices are for demonstration only. Confirm current price and availability with your dealership."
+            : "Live inventory is temporarily unavailable. Please contact the dealership for current availability."}
       </div>
     </main>
   );

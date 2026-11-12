@@ -7,6 +7,7 @@ import { findMotorcycle, type PublicMotorcycle, type MotorcycleImage } from "@/l
 type InventoryDocument = Document & {
   id?: string;
   slug?: string;
+  branch?: unknown;
   name?: unknown;
   brand?: unknown;
   category?: unknown;
@@ -28,6 +29,7 @@ const publicInventoryProjection = {
   _id: 0,
   id: 1,
   slug: 1,
+  branch: 1,
   name: 1,
   brand: 1,
   category: 1,
@@ -49,7 +51,7 @@ const publicAvailabilityFilter = {
 };
 
 export type StorefrontMotorcycleResult = {
-  mode: "sample" | "database";
+  mode: "sample" | "database" | "unavailable";
   motorcycle: PublicMotorcycle | undefined;
 };
 
@@ -79,6 +81,7 @@ export async function listPublicMotorcycles(): Promise<PublicMotorcycle[]> {
 
 export async function getStorefrontMotorcycle(slug: string): Promise<StorefrontMotorcycleResult> {
   if (!isMongoConfigured()) {
+    if (process.env.NODE_ENV === "production") return { mode: "unavailable", motorcycle: undefined };
     return { mode: "sample", motorcycle: findMotorcycle(slug) };
   }
 
@@ -149,6 +152,8 @@ function toPublicMotorcycle(record: InventoryDocument): PublicMotorcycle | undef
 
   return {
     slug,
+    ...(id ? { inventoryId: id } : {}),
+    ...(safeText(record.branch, 160) ? { branch: safeText(record.branch, 160) } : {}),
     name,
     brand,
     category,

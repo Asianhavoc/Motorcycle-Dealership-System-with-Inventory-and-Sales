@@ -6,6 +6,8 @@ export type MotorcycleImage = {
 
 export type Motorcycle = {
   slug: string;
+  inventoryId?: string;
+  branch?: string;
   name: string;
   brand: string;
   category: string;

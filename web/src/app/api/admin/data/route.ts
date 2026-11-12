@@ -7,7 +7,7 @@ import { getMongoDatabase } from "@/lib/mongodb";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const collections = ["inventory", "leads", "sales", "services"] as const;
+const collections = ["inventory", "leads", "sales", "services", "branches", "reservations"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -56,15 +56,17 @@ export async function GET(request: NextRequest) {
 
   try {
     const db = await getMongoDatabase();
-    const [inventoryDocuments, leads, sales, services] = await Promise.all([
+    const [inventoryDocuments, leads, sales, services, branches, reservations] = await Promise.all([
       db.collection("inventory").find({}, { projection: { _id: 0 } }).sort({ updatedAt: -1 }).limit(2000).toArray(),
       db.collection("leads").find({}, { projection: { _id: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray(),
       db.collection("sales").find({}, { projection: { _id: 0 } }).sort({ soldAt: -1 }).limit(2000).toArray(),
       db.collection("services").find({}, { projection: { _id: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray(),
+      db.collection("branches").find({}, { projection: { _id: 0 } }).sort({ name: 1 }).limit(500).toArray(),
+      db.collection("reservations").find({}, { projection: { _id: 0, stripeCheckoutSessionId: 0, paymentIntentId: 0 } }).sort({ createdAt: -1 }).limit(2000).toArray(),
     ]);
     const inventory = inventoryDocuments.map(normalizeInventoryRecord);
 
-    return NextResponse.json({ inventory, leads, sales, services, collections }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ inventory, leads, sales, services, branches, reservations, collections }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "Could not load dealership records. Check the MongoDB connection and database access." }, { status: 503 });
   }

@@ -12,10 +12,16 @@ function getSnapshot(): AdminData {
   try {
     const saved = window.localStorage.getItem(ADMIN_DATA_KEY);
     if (saved) {
-      const parsed = JSON.parse(saved) as AdminData;
+      const parsed = JSON.parse(saved) as Partial<AdminData>;
       if (Array.isArray(parsed.inventory) && Array.isArray(parsed.leads) && Array.isArray(parsed.sales) && Array.isArray(parsed.services)) {
-        clientSnapshot = parsed;
-        return parsed;
+        const sample = createSampleAdminData();
+        clientSnapshot = {
+          ...sample,
+          ...parsed,
+          branches: Array.isArray(parsed.branches) ? parsed.branches : sample.branches,
+          reservations: Array.isArray(parsed.reservations) ? parsed.reservations : [],
+        };
+        return clientSnapshot;
       }
     }
   } catch {

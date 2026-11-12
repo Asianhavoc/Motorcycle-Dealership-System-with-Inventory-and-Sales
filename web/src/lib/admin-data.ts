@@ -1,4 +1,27 @@
-import { motorcycles, type MotorcycleImage } from "@/lib/motorcycles";
+import { demoBranches, motorcycles, type MotorcycleImage } from "@/lib/motorcycles";
+
+export type BranchOpeningHours = {
+  day: number;
+  openTime: string;
+  closeTime: string;
+  closed: boolean;
+};
+
+export type BranchRecord = {
+  id: string;
+  name: string;
+  city: string;
+  region: string;
+  address: string;
+  phone: string;
+  email?: string;
+  mapUrl?: string;
+  isActive: boolean;
+  timezone: "Asia/Manila";
+  slotDurationMinutes: 60;
+  capacityPerSlot: number;
+  hours: BranchOpeningHours[];
+};
 
 export type InventoryRecord = {
   id: string;
@@ -51,11 +74,29 @@ export type ServiceRecord = {
   email?: string;
   motorcycle: string;
   branch: string;
+  branchId?: string;
   service: string;
   preferredDate: string;
+  preferredTime?: string;
+  bookingSlotId?: string;
   odometerKm: number | null;
   status: "Requested" | "Confirmed" | "In progress" | "Completed" | "Cancelled";
   createdAt: string;
+};
+
+export type ReservationRecord = {
+  id: string;
+  inventoryId: string;
+  customer: string;
+  contact: string;
+  email: string;
+  motorcycle: string;
+  branch: string;
+  depositAmountPhp: number;
+  status: "Pending payment" | "Pending staff" | "Confirmed" | "Refund pending" | "Refunded" | "Expired";
+  holdExpiresAt?: string;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type AdminData = {
@@ -63,10 +104,13 @@ export type AdminData = {
   leads: LeadRecord[];
   sales: SaleRecord[];
   services: ServiceRecord[];
+  branches: BranchRecord[];
+  reservations: ReservationRecord[];
 };
 
 export const ADMIN_DATA_KEY = "fieldwork-admin-data-v1";
 export const adminBranches = ["North showroom (sample)", "Metro showroom (sample)", "South showroom (sample)"];
+const closedWeek = Array.from({ length: 7 }, (_, day) => ({ day, openTime: "09:00", closeTime: "17:00", closed: true }));
 
 export function createSampleAdminData(): AdminData {
   const today = new Date();
@@ -114,6 +158,15 @@ export function createSampleAdminData(): AdminData {
       { id: "SRV-2002", customer: "Sam Bautista", contact: "09xx xxx 2212", motorcycle: "Honda Rebel 500", branch: adminBranches[2], service: "Inspection / concern", preferredDate: dateDaysAgo(-4), odometerKm: 3200, status: "Confirmed", createdAt: dateDaysAgo(1) },
       { id: "SRV-2003", customer: "Drew Aquino", contact: "09xx xxx 2213", motorcycle: "Yamaha MT-07", branch: adminBranches[0], service: "Warranty question", preferredDate: dateDaysAgo(-1), odometerKm: null, status: "In progress", createdAt: dateDaysAgo(3) },
     ],
+    branches: demoBranches.map((branch) => ({
+      ...branch,
+      isActive: false,
+      timezone: "Asia/Manila",
+      slotDurationMinutes: 60,
+      capacityPerSlot: 1,
+      hours: closedWeek.map((hours) => ({ ...hours })),
+    })),
+    reservations: [],
   };
 }
 
