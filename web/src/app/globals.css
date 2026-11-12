@@ -1077,6 +1077,71 @@ select:focus-visible {
   align-items: center;
 }
 
+.detail-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.detail-gallery-main {
+  min-height: 520px;
+  position: relative;
+  background-color: #dce4dc;
+  background-position: center;
+  background-size: cover;
+}
+
+.detail-gallery-main::after {
+  position: absolute;
+  inset: 60% 0 0;
+  background: linear-gradient(transparent, rgb(16 46 39 / 52%));
+  content: "";
+}
+
+.detail-gallery-main .bike-badge {
+  top: 18px;
+  left: 18px;
+}
+
+.detail-photo-caption {
+  position: absolute;
+  z-index: 1;
+  right: 18px;
+  bottom: 18px;
+  left: 18px;
+  color: #fff;
+  font-size: 9px;
+}
+
+.detail-gallery-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 10px;
+}
+
+.detail-thumbnail {
+  display: block;
+  width: 100%;
+  min-height: 86px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background-color: #e9efe9;
+  background-position: center;
+  background-size: cover;
+  cursor: pointer;
+  opacity: 0.8;
+  transition: opacity 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.detail-thumbnail.active {
+  border-color: var(--rust);
+  opacity: 1;
+}
+
+.detail-thumbnail:hover {
+  transform: translateY(-1px);
+}
+
 .detail-photo {
   min-height: 520px;
   position: relative;
@@ -1095,16 +1160,6 @@ select:focus-visible {
 .detail-photo .bike-badge {
   top: 18px;
   left: 18px;
-}
-
-.detail-photo-caption {
-  position: absolute;
-  z-index: 1;
-  right: 18px;
-  bottom: 18px;
-  left: 18px;
-  color: #fff;
-  font-size: 9px;
 }
 
 .detail-copy {

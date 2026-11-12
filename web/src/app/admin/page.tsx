@@ -61,6 +61,7 @@ export default function AdminDashboard() {
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<ModalState>(null);
   const [toast, setToast] = useState("");
+  const [seeding, setSeeding] = useState(false);
 
   const data = databaseMode === "database" ? databaseData ?? emptyAdminData : localData;
 
@@ -104,10 +105,10 @@ export default function AdminDashboard() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
-  const filteredInventory = useMemo(() => data.inventory.filter((item) => `${item.id} ${item.brand} ${item.name} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.inventory, search]);
-  const filteredSales = useMemo(() => data.sales.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.sales, search]);
-  const filteredLeads = useMemo(() => data.leads.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.request} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.leads, search]);
-  const filteredServices = useMemo(() => data.services.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.service} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.services, search]);
+  const filteredInventory = useMemo(() => data.inventory.filter((item) => `${item.id} ${item.brand} ${item.name} ${item.engine} ${item.condition} ${item.category} ${item.mileage} ${item.color} ${item.branch} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.inventory, search]);
+  const filteredSales = useMemo(() => data.sales.filter((item) => `${item.id} ${item.customer} ${item.motorcycle} ${item.branch} ${item.status} ${item.soldAt} ${item.amountPhp}`.toLowerCase().includes(search.toLowerCase())), [data.sales, search]);
+  const filteredLeads = useMemo(() => data.leads.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.message ?? ""} ${item.motorcycle} ${item.branch} ${item.request} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.leads, search]);
+  const filteredServices = useMemo(() => data.services.filter((item) => `${item.id} ${item.customer} ${item.contact} ${item.email ?? ""} ${item.motorcycle} ${item.branch} ${item.service} ${item.preferredDate} ${item.status}`.toLowerCase().includes(search.toLowerCase())), [data.services, search]);
 
   const stats = useMemo(() => {
     const completedSales = data.sales.filter((sale) => sale.status === "Completed");
@@ -165,7 +166,8 @@ export default function AdminDashboard() {
   }
 
   function removeRecord(kind: Exclude<ModalState, null>["kind"], id: string) {
-    if (!window.confirm(`Delete ${id}? This only changes data saved in this browser.`)) return;
+    const storageName = databaseMode === "database" ? "MongoDB" : "this browser";
+    if (!window.confirm(`Delete ${id}? This removes the record from ${storageName}.`)) return;
     updateData((current) => {
       const removedSale = kind === "sale" ? current.sales.find((record) => record.id === id) : undefined;
       let inventory = kind === "inventory" ? current.inventory.filter((record) => record.id !== id) : current.inventory;
@@ -178,7 +180,35 @@ export default function AdminDashboard() {
         services: kind === "service" ? current.services.filter((record) => record.id !== id) : current.services,
       };
     });
-    notify(`${id} deleted from this browser.`);
+    notify(`${id} deleted from ${storageName}.`);
+  }
+
+  async function loadSampleData() {
+    if (databaseMode !== "database" || seeding) return;
+    const hasRecords = data.inventory.length + data.leads.length + data.sales.length + data.services.length > 0;
+    if (hasRecords) {
+      notify("Sample data can only be imported into an empty database.");
+      return;
+    }
+    if (!window.confirm("Import fictional sample records into the configured MongoDB database? This is intended for a test database.")) return;
+    setSeeding(true);
+    try {
+      const response = await fetch("/api/admin/seed", { method: "POST" });
+      if (response.status === 409) {
+        notify("Sample data can only be imported into an empty database. Refresh to see the latest records.");
+        return;
+      }
+      if (!response.ok) throw new Error("Sample import failed.");
+      const dataResponse = await fetch("/api/admin/data", { cache: "no-store" });
+      if (!dataResponse.ok) throw new Error("Could not reload the imported records.");
+      setDatabaseData(await dataResponse.json() as AdminData);
+      setView("inventory");
+      notify("Fictional sample records imported into MongoDB.");
+    } catch {
+      notify("MongoDB could not import sample data. Refresh and retry.");
+    } finally {
+      setSeeding(false);
+    }
   }
 
   function submitRecord(event: FormEvent<HTMLFormElement>) {
@@ -190,6 +220,25 @@ export default function AdminDashboard() {
     const today = new Date().toISOString().slice(0, 10);
 
     if (modal.kind === "inventory") {
+      const rawImages = String(form.get("images") ?? "");
+      const imageEntries = parseInventoryImages(rawImages);
+      const imageLines = rawImages.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (imageLines.length !== imageEntries.length) {
+        notify("Every gallery image must use a valid HTTP or HTTPS URL.");
+        return;
+      }
+      if (imageEntries.length > 30 || imageEntries.some((image) => image.url.length > 2048 || image.alt.length > 500 || (image.caption?.length ?? 0) > 250)) {
+        notify("Use at most 30 gallery images. URLs, alt text, and captions have maximum lengths of 2,048, 500, and 250 characters.");
+        return;
+      }
+      const fallbackImage = String(form.get("image") ?? "").trim();
+      const primaryImage = imageEntries[0]?.url || fallbackImage || motorcycles[0]?.image || "";
+      if (!imageEntries.length && parseInventoryImages(`${primaryImage}|${String(form.get("imageAlt") ?? "Motorcycle image")}`).length !== 1) {
+        notify("The primary image must use a valid HTTP or HTTPS URL.");
+        return;
+      }
+      const primaryImageAlt = imageEntries[0]?.alt || String(form.get("imageAlt") ?? "Motorcycle image").trim() || "Motorcycle image";
+      const condition = String(form.get("condition")) as InventoryRecord["condition"];
       const record: InventoryRecord = {
         id,
         name: String(form.get("name") ?? "").trim(),
@@ -197,11 +246,17 @@ export default function AdminDashboard() {
         year: Number(form.get("year")),
         pricePhp: Number(form.get("pricePhp")),
         engine: String(form.get("engine") ?? "").trim(),
-        condition: String(form.get("condition")) as InventoryRecord["condition"],
+        condition,
         category: String(form.get("category") ?? "Roadster"),
+        mileage: String(form.get("mileage") ?? "").trim() || (condition === "New" ? "Brand new" : "Not specified"),
+        color: String(form.get("color") ?? "").trim() || "Not specified",
+        description: String(form.get("description") ?? "").trim() || "Contact the dealership for more information.",
         branch: String(form.get("branch") ?? adminBranches[0]),
         stock: Math.max(0, Number(form.get("stock"))),
         status: String(form.get("status")) as InventoryRecord["status"],
+        image: primaryImage,
+        imageAlt: primaryImageAlt,
+        images: imageEntries.length ? imageEntries : [{ url: primaryImage, alt: primaryImageAlt }],
         updatedAt: today,
       };
       updateData((current) => ({ ...current, inventory: editing ? current.inventory.map((item) => item.id === id ? record : item) : [record, ...current.inventory] }));
@@ -212,6 +267,8 @@ export default function AdminDashboard() {
         id,
         customer: String(form.get("customer") ?? "").trim(),
         contact: String(form.get("contact") ?? "").trim(),
+        email: String(form.get("email") ?? "").trim() || undefined,
+        message: String(form.get("message") ?? "").trim() || undefined,
         request: String(form.get("request")) as LeadRecord["request"],
         motorcycle: String(form.get("motorcycle") ?? ""),
         branch: String(form.get("branch") ?? adminBranches[0]),
@@ -254,6 +311,7 @@ export default function AdminDashboard() {
         id,
         customer: String(form.get("customer") ?? "").trim(),
         contact: String(form.get("contact") ?? "").trim(),
+        email: String(form.get("email") ?? "").trim() || undefined,
         motorcycle: String(form.get("motorcycle") ?? ""),
         branch: String(form.get("branch") ?? adminBranches[0]),
         service: String(form.get("service") ?? "Routine maintenance"),
@@ -296,9 +354,13 @@ export default function AdminDashboard() {
       workbook.title = "Fieldwork Motors Operations";
 
       addWorkbookSheet(workbook, "Inventory", [
-        ["Record ID", "Make", "Model", "Year", "Engine", "Condition", "Category", "Branch", "Stock units", "Status", "Price PHP", "Updated"],
-        ...data.inventory.map((item) => [item.id, item.brand, item.name, item.year, item.engine, item.condition, item.category, item.branch, item.stock, item.status, item.pricePhp, item.updatedAt]),
-      ], [14, 20, 24, 10, 12, 14, 16, 28, 12, 14, 16, 14]);
+        ["Record ID", "Make", "Model", "Year", "Engine", "Condition", "Category", "Mileage", "Color", "Description", "Branch", "Stock units", "Status", "Price PHP", "Primary image URL", "Primary image alt", "Gallery images", "Updated"],
+        ...data.inventory.map((item) => [
+          item.id, item.brand, item.name, item.year, item.engine, item.condition, item.category, item.mileage, item.color,
+          item.description, item.branch, item.stock, item.status, item.pricePhp, item.image, item.imageAlt,
+          item.images.map((image) => `${image.url}|${image.alt}${image.caption ? `|${image.caption}` : ""}`).join("\n"), item.updatedAt,
+        ]),
+      ], [14, 20, 24, 10, 12, 14, 16, 18, 18, 42, 28, 12, 14, 16, 42, 30, 48, 14]);
 
       addWorkbookSheet(workbook, "Sales", [
         ["Sale ID", "Customer", "Motorcycle", "Branch", "Amount PHP", "Status", "Sale date"],
@@ -306,14 +368,14 @@ export default function AdminDashboard() {
       ], [16, 24, 30, 28, 18, 14, 14]);
 
       addWorkbookSheet(workbook, "Inquiries", [
-        ["Lead ID", "Customer", "Contact", "Request", "Motorcycle", "Branch", "Status", "Created"],
-        ...data.leads.map((item) => [item.id, item.customer, item.contact, item.request, item.motorcycle, item.branch, item.status, item.createdAt]),
-      ], [16, 24, 22, 18, 30, 28, 14, 14]);
+        ["Lead ID", "Customer", "Contact", "Email", "Message", "Request", "Motorcycle", "Branch", "Status", "Created"],
+        ...data.leads.map((item) => [item.id, item.customer, item.contact, item.email ?? "", item.message ?? "", item.request, item.motorcycle, item.branch, item.status, item.createdAt]),
+      ], [16, 24, 22, 28, 36, 18, 30, 28, 14, 14]);
 
       addWorkbookSheet(workbook, "Service jobs", [
-        ["Request ID", "Customer", "Contact", "Motorcycle", "Branch", "Service", "Preferred date", "Odometer km", "Status", "Created"],
-        ...data.services.map((item) => [item.id, item.customer, item.contact, item.motorcycle, item.branch, item.service, item.preferredDate, item.odometerKm ?? "", item.status, item.createdAt]),
-      ], [16, 24, 22, 30, 28, 25, 16, 16, 16, 14]);
+        ["Request ID", "Customer", "Contact", "Email", "Motorcycle", "Branch", "Service", "Preferred date", "Odometer km", "Status", "Created"],
+        ...data.services.map((item) => [item.id, item.customer, item.contact, item.email ?? "", item.motorcycle, item.branch, item.service, item.preferredDate, item.odometerKm ?? "", item.status, item.createdAt]),
+      ], [16, 24, 22, 28, 30, 28, 25, 16, 16, 16, 14]);
 
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -374,7 +436,7 @@ export default function AdminDashboard() {
           <SideButton icon={ContactRound} label="Inquiries" count={data.leads.length} active={view === "leads"} onClick={() => setView("leads")} />
           <SideButton icon={Wrench} label="After-sales" count={data.services.length} active={view === "services"} onClick={() => setView("services")} />
         </div>
-        <div className="admin-sidebar-bottom"><span className="demo-status-dot" /> PRIVATE TO THIS BROWSER</div>
+        <div className="admin-sidebar-bottom"><span className="demo-status-dot" /> {databaseMode === "database" ? "MONGODB · CONNECTED" : "PRIVATE TO THIS BROWSER"}</div>
       </aside>
 
       <section className="admin-workspace">
@@ -385,13 +447,13 @@ export default function AdminDashboard() {
 
         <div className="admin-workspace-content">
           <div className="admin-page-heading">
-            <div><p className="eyebrow eyebrow-muted">{title.eyebrow}</p><h1>{title.title}</h1><p>Changes are saved only in this browser and are not shared with other staff.</p></div>
-            <div className="admin-heading-actions"><button type="button" className="admin-quiet-button" onClick={() => void exportData()}><Download size={15} aria-hidden="true" /> Export Excel</button><button type="button" className="admin-quiet-button" onClick={resetDemoData} disabled={databaseMode === "database"} title={databaseMode === "database" ? "Disabled while using MongoDB" : "Restore local sample records"}><ArchiveRestore size={15} aria-hidden="true" /> Reset demo</button></div>
+            <div><p className="eyebrow eyebrow-muted">{title.eyebrow}</p><h1>{title.title}</h1><p>{databaseMode === "database" ? "Changes are saved to the configured MongoDB database and are available to staff using this database." : "Changes are saved only in this browser and are not shared with other staff."}</p></div>
+            <div className="admin-heading-actions">{databaseMode === "database" && !data.inventory.length && !data.leads.length && !data.sales.length && !data.services.length && <button type="button" className="admin-quiet-button" onClick={() => void loadSampleData()} disabled={seeding}><ArchiveRestore size={15} aria-hidden="true" /> {seeding ? "Loading samples..." : "Load sample data"}</button>}<button type="button" className="admin-quiet-button" onClick={() => void exportData()}><Download size={15} aria-hidden="true" /> Export Excel</button><button type="button" className="admin-quiet-button" onClick={resetDemoData} disabled={databaseMode === "database"} title={databaseMode === "database" ? "Disabled while using MongoDB" : "Restore local sample records"}><ArchiveRestore size={15} aria-hidden="true" /> Reset demo</button></div>
           </div>
 
           <div className="admin-data-notice"><Activity size={15} aria-hidden="true" /><span><strong>{databaseMode === "database" ? "MongoDB mode." : "Local prototype mode."}</strong> {databaseMode === "database" ? "Records are stored in the configured MongoDB database. Confirm this is a development database before testing writes." : "Records persist in this browser only; no shared database, login, payment provider, or customer system is connected. The prefilled records are fictional examples."}</span></div>
 
-          {view === "overview" && <OverviewView data={data} stats={stats} setView={setView} />}
+          {view === "overview" && <OverviewView data={data} stats={stats} setView={setView} isDatabaseMode={databaseMode === "database"} />}
           {view === "inventory" && <InventoryView records={filteredInventory} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "inventory" })} onEdit={(record) => setModal({ kind: "inventory", record })} onDelete={(id) => removeRecord("inventory", id)} />}
           {view === "sales" && <SalesView records={filteredSales} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "sale" })} onEdit={(record) => setModal({ kind: "sale", record })} onDelete={(id) => removeRecord("sale", id)} />}
           {view === "leads" && <LeadsView records={filteredLeads} search={search} setSearch={setSearch} onAdd={() => setModal({ kind: "lead" })} onEdit={(record) => setModal({ kind: "lead", record })} onDelete={(id) => removeRecord("lead", id)} />}
@@ -399,7 +461,7 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {modal && <RecordModal modal={modal} inventory={data.inventory} onClose={() => setModal(null)} onSubmit={submitRecord} />}
+      {modal && <RecordModal modal={modal} inventory={data.inventory} databaseMode={databaseMode} onClose={() => setModal(null)} onSubmit={submitRecord} />}
       {toast && <div className="admin-toast" role="status"><Check size={15} aria-hidden="true" /> {toast}</div>}
     </main>
   );
@@ -447,22 +509,22 @@ function SideButton({ icon: Icon, label, count, active, onClick }: { icon: typeo
   return <button className={`admin-side-button ${active ? "active" : ""}`} type="button" onClick={onClick}><Icon size={17} aria-hidden="true" /><span>{label}</span>{count !== undefined && <small>{count}</small>}</button>;
 }
 
-function OverviewView({ data, stats, setView }: { data: AdminData; stats: { revenue: number; completedCount: number; saleCount: number; averageTicket: number; pendingSales: number; openLeads: number; newLeads: number; availableUnits: number; reservedUnits: number; serviceQueue: number; conversion: number }; setView: (view: View) => void }) {
+function OverviewView({ data, stats, setView, isDatabaseMode }: { data: AdminData; stats: { revenue: number; completedCount: number; saleCount: number; averageTicket: number; pendingSales: number; openLeads: number; newLeads: number; availableUnits: number; reservedUnits: number; serviceQueue: number; conversion: number }; setView: (view: View) => void; isDatabaseMode: boolean }) {
   const revenueTrend = data.sales.filter((sale) => sale.status === "Completed").reduce((total, sale) => total + sale.amountPhp, 0);
   return <>
     <div className="admin-kpi-grid">
       <KpiCard icon={Banknote} label="Revenue this month" value={peso.format(stats.revenue)} sub={`${stats.completedCount} completed sale${stats.completedCount === 1 ? "" : "s"} this month`} />
       <KpiCard icon={BriefcaseBusiness} label="Completed sales" value={String(stats.saleCount)} sub={`${stats.pendingSales} pending transactions`} />
-      <KpiCard icon={Banknote} label="Average sale value" value={peso.format(stats.averageTicket)} sub="Completed sample transactions" />
+      <KpiCard icon={Banknote} label="Average sale value" value={peso.format(stats.averageTicket)} sub={isDatabaseMode ? "Completed transactions" : "Completed sample transactions"} />
       <KpiCard icon={Bike} label="Available stock" value={String(stats.availableUnits)} sub={`${stats.reservedUnits} units reserved`} />
       <KpiCard icon={ContactRound} label="Open inquiries" value={String(stats.openLeads)} sub={`${stats.newLeads} new and awaiting follow-up`} />
       <KpiCard icon={Wrench} label="Service queue" value={String(stats.serviceQueue)} sub="Requested, confirmed, or in progress" />
     </div>
     <div className="admin-dashboard-grid">
       <section className="admin-panel revenue-panel">
-        <div className="admin-panel-heading"><div><span>SALES PERFORMANCE</span><h2>Completed sales</h2></div><span className="admin-period-chip">ALL TIME · DEMO</span></div>
+        <div className="admin-panel-heading"><div><span>SALES PERFORMANCE</span><h2>Completed sales</h2></div><span className="admin-period-chip">{isDatabaseMode ? "ALL TIME" : "ALL TIME · DEMO"}</span></div>
         <div className="admin-revenue-total"><strong>{peso.format(revenueTrend)}</strong><span>{stats.saleCount} completed records</span></div>
-        <div className="admin-revenue-bars" role="img" aria-label="Illustrative revenue comparison by sample transaction">
+        <div className="admin-revenue-bars" role="img" aria-label={isDatabaseMode ? "Completed sales by transaction" : "Illustrative revenue comparison by sample transaction"}>
           {data.sales.filter((sale) => sale.status === "Completed").slice(0, 8).map((sale) => {
             const maximum = Math.max(...data.sales.map((record) => record.amountPhp), 1);
             return <div className="admin-revenue-column" key={sale.id} title={`${sale.motorcycle}: ${peso.format(sale.amountPhp)}`}><span style={{ height: `${Math.max(9, sale.amountPhp / maximum * 100)}%` }} /><small>{sale.id.slice(-2)}</small></div>;
@@ -477,7 +539,7 @@ function OverviewView({ data, stats, setView }: { data: AdminData; stats: { reve
         <SnapshotRow label="Sales awaiting completion" value={String(stats.pendingSales)} onClick={() => setView("sales")} />
         <SnapshotRow label="Lead conversion" value={`${stats.conversion}%`} onClick={() => setView("leads")} />
         <SnapshotRow label="Upcoming/active service jobs" value={String(stats.serviceQueue)} onClick={() => setView("services")} />
-        <p className="admin-panel-footnote">Conversion uses completed-sale count divided by all saved sample leads; it is directional only.</p>
+        <p className="admin-panel-footnote">{isDatabaseMode ? "Conversion compares completed sales with all saved inquiries; it is directional and not cohort-based." : "Conversion uses completed-sale count divided by all saved sample leads; it is directional only."}</p>
       </section>
     </div>
     <div className="admin-dashboard-grid admin-dashboard-lower">
@@ -512,11 +574,11 @@ function SalesView({ records, search, setSearch, onAdd, onEdit, onDelete }: { re
 }
 
 function LeadsView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: LeadRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: LeadRecord) => void; onDelete: (id: string) => void }) {
-  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add inquiry" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Lead ID</th><th>Customer / contact</th><th>Request</th><th>Motorcycle</th><th>Branch</th><th>Received</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}</small></td><td>{item.request}</td><td>{item.motorcycle}</td><td>{item.branch}</td><td>{item.createdAt}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No inquiries match your search." />}</div></section>;
+  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add inquiry" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Lead ID</th><th>Customer / contact</th><th>Request</th><th>Motorcycle</th><th>Branch</th><th>Received</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}{item.email ? ` · ${item.email}` : ""}</small>{item.message && <small>{item.message}</small>}</td><td>{item.request}</td><td>{item.motorcycle}</td><td>{item.branch}</td><td>{item.createdAt}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No inquiries match your search." />}</div></section>;
 }
 
 function ServicesView({ records, search, setSearch, onAdd, onEdit, onDelete }: { records: ServiceRecord[]; search: string; setSearch: (value: string) => void; onAdd: () => void; onEdit: (record: ServiceRecord) => void; onDelete: (id: string) => void }) {
-  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add service job" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Request ID</th><th>Customer / contact</th><th>Motorcycle</th><th>Service</th><th>Branch</th><th>Preferred date</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}</small></td><td>{item.motorcycle}</td><td>{item.service}{item.odometerKm !== null && <small>{item.odometerKm.toLocaleString()} km</small>}</td><td>{item.branch}</td><td>{item.preferredDate}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No service jobs match your search." />}</div></section>;
+  return <section className="admin-data-panel"><SearchToolbar search={search} setSearch={setSearch} buttonLabel="Add service job" onAdd={onAdd} /><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Request ID</th><th>Customer / contact</th><th>Motorcycle</th><th>Service</th><th>Branch</th><th>Preferred date</th><th>Status</th><th>Actions</th></tr></thead><tbody>{records.map((item) => <tr key={item.id}><td><span className="table-primary">{item.id}</span></td><td><span className="table-primary">{item.customer}</span><small>{item.contact}{item.email ? ` · ${item.email}` : ""}</small></td><td>{item.motorcycle}</td><td>{item.service}{item.odometerKm !== null && <small>{item.odometerKm.toLocaleString()} km</small>}</td><td>{item.branch}</td><td>{item.preferredDate}</td><td><StatusBadge value={item.status} /></td><td><RecordActions onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} /></td></tr>)}</tbody></table>{records.length === 0 && <EmptyTable message="No service jobs match your search." />}</div></section>;
 }
 
 function EmptyTable({ message }: { message: string }) {
@@ -528,52 +590,85 @@ function StatusBadge({ value }: { value: string }) {
   return <span className={`admin-status-badge status-${className}`}>{value}</span>;
 }
 
-function RecordModal({ modal, inventory, onClose, onSubmit }: { modal: Exclude<ModalState, null>; inventory: InventoryRecord[]; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+function parseInventoryImages(rawValue: FormDataEntryValue | string) {
+  const input = typeof rawValue === "string" ? rawValue.trim() : "";
+  if (!input) return [] as Array<{ url: string; alt: string; caption?: string }>;
+  return input
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [url, alt, ...captionParts] = line.split("|");
+      const caption = captionParts.join("|").trim();
+      return { url: url.trim(), alt: alt?.trim() || "Motorcycle image", ...(caption ? { caption } : {}) };
+    })
+    .filter((item) => {
+      try {
+        const url = new URL(item.url);
+        return url.protocol === "http:" || url.protocol === "https:";
+      } catch {
+        return false;
+      }
+    });
+}
+
+function RecordModal({ modal, inventory, databaseMode, onClose, onSubmit }: { modal: Exclude<ModalState, null>; inventory: InventoryRecord[]; databaseMode: DatabaseMode; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const editing = modal.record;
   const inventoryValues = editing as Partial<InventoryRecord> | undefined;
   const leadValues = editing as Partial<LeadRecord> | undefined;
   const saleValues = editing as Partial<SaleRecord> | undefined;
   const serviceValues = editing as Partial<ServiceRecord> | undefined;
   const title = `${editing ? "Edit" : "Add"} ${modal.kind === "inventory" ? "motorcycle" : modal.kind === "lead" ? "inquiry" : modal.kind === "sale" ? "sale" : "service job"}`;
-  const motorcyclesInStock = [...new Set([...motorcycles.map((item) => `${item.brand} ${item.name}`), ...[]])];
+  const motorcyclesInStock = [...new Set([...inventory.map((item) => `${item.brand} ${item.name}`), ...motorcycles.map((item) => `${item.brand} ${item.name}`)])];
   const selectedSaleMotorcycle = saleValues?.motorcycle ?? motorcyclesInStock[0];
   const assignedStockBranch = inventory.find((item) => `${item.brand} ${item.name}` === selectedSaleMotorcycle)?.branch;
+  const branchOptions = [...new Set([...adminBranches, ...inventory.map((item) => item.branch)])];
+  const inventoryImageEntries = (inventoryValues?.images ?? []).map((image) => `${image.url}|${image.alt}|${image.caption ?? ""}`).join("\n") || `${inventoryValues?.image ?? ""}|${inventoryValues?.imageAlt ?? ""}`;
 
-  return <div className="admin-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admin-record-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title"><header><div><p className="eyebrow eyebrow-muted">LOCAL DEMO RECORD</p><h2 id="admin-modal-title">{title}</h2></div><button className="admin-modal-close" type="button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></header><form onSubmit={onSubmit}>
+  return <div className="admin-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admin-record-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title"><header><div><p className="eyebrow eyebrow-muted">{databaseMode === "database" ? "MONGODB RECORD" : "LOCAL DEMO RECORD"}</p><h2 id="admin-modal-title">{title}</h2></div><button className="admin-modal-close" type="button" onClick={onClose} aria-label="Close dialog"><X size={18} /></button></header><form onSubmit={onSubmit}>
     {modal.kind === "inventory" && <>
-      <FormField name="brand" label="Make" defaultValue={inventoryValues?.brand ?? ""} required />
-      <FormField name="name" label="Model" defaultValue={inventoryValues?.name ?? ""} required />
-      <div className="admin-form-row"><FormField name="year" label="Model year" type="number" min="1950" max="2100" defaultValue={inventoryValues?.year ?? new Date().getFullYear()} required /><FormField name="pricePhp" label="Price (PHP)" type="number" min="1" defaultValue={inventoryValues?.pricePhp ?? ""} required /></div>
-      <div className="admin-form-row"><FormField name="engine" label="Engine size" defaultValue={inventoryValues?.engine ?? ""} required /><FormField name="stock" label="Stock units" type="number" min="0" defaultValue={inventoryValues?.stock ?? 1} required /></div>
+      <FormField name="brand" label="Make" defaultValue={inventoryValues?.brand ?? ""} maxLength={160} required />
+      <FormField name="name" label="Model" defaultValue={inventoryValues?.name ?? ""} maxLength={160} required />
+      <div className="admin-form-row"><FormField name="year" label="Model year" type="number" min="1950" max="2100" defaultValue={inventoryValues?.year ?? new Date().getFullYear()} required /><FormField name="pricePhp" label="Price (PHP)" type="number" min="1" max="100000000" defaultValue={inventoryValues?.pricePhp ?? ""} required /></div>
+      <div className="admin-form-row"><FormField name="engine" label="Engine size" defaultValue={inventoryValues?.engine ?? ""} maxLength={160} required /><FormField name="stock" label="Stock units" type="number" min="0" max="100000" defaultValue={inventoryValues?.stock ?? 1} required /></div>
       <div className="admin-form-row"><SelectField name="condition" label="Condition" defaultValue={inventoryValues?.condition ?? "New"} options={["New", "Pre-owned"]} /><SelectField name="category" label="Category" defaultValue={inventoryValues?.category ?? "Roadster"} options={["Roadster", "Sport", "Adventure", "Cruiser", "Scooter", "Commuter", "Other"]} /></div>
-      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={inventoryValues?.branch ?? adminBranches[0]} options={adminBranches} /><SelectField name="status" label="Status" defaultValue={inventoryValues?.status ?? "Available"} options={["Available", "Reserved", "Sold", "Service"]} /></div>
+      <div className="admin-form-row"><FormField name="mileage" label="Mileage" defaultValue={inventoryValues?.mileage ?? (inventoryValues?.condition === "Pre-owned" ? "Not specified" : "Brand new")} maxLength={160} /><FormField name="color" label="Color" defaultValue={inventoryValues?.color ?? ""} maxLength={160} /></div>
+      <label className="admin-form-field"><span>Description</span><textarea name="description" rows={3} maxLength={2000} defaultValue={inventoryValues?.description ?? "Contact the dealership for more information."} /></label>
+      <div className="admin-form-row"><FormField name="branch" label="Branch" defaultValue={inventoryValues?.branch ?? adminBranches[0]} maxLength={160} required /><SelectField name="status" label="Status" defaultValue={inventoryValues?.status ?? "Available"} options={["Available", "Reserved", "Sold", "Service"]} /></div>
+      <FormField name="image" label="Primary image URL" type="url" defaultValue={inventoryValues?.image ?? motorcycles[0]?.image ?? ""} maxLength={2048} required />
+      <FormField name="imageAlt" label="Primary image alt text" defaultValue={inventoryValues?.imageAlt ?? motorcycles[0]?.imageAlt ?? "Motorcycle image"} maxLength={500} required />
+      <label className="admin-form-field admin-form-images"><span>Gallery images, one per line (URL|Alt text|Optional caption)</span><textarea name="images" defaultValue={inventoryImageEntries} rows={5} /><small>Use one public HTTP(S) image URL per line. The first gallery image is the primary image.</small></label>
     </>}
     {modal.kind === "lead" && <>
-      <FormField name="customer" label="Customer name" defaultValue={leadValues?.customer ?? ""} required /><FormField name="contact" label="Contact detail" defaultValue={leadValues?.contact ?? ""} required />
-      <div className="admin-form-row"><SelectField name="request" label="Inquiry type" defaultValue={leadValues?.request ?? "Availability"} options={["Availability", "Test ride", "Financing", "Visit"]} /><SelectField name="status" label="Lead status" defaultValue={leadValues?.status ?? "New"} options={requestStatuses} /></div>
-      <SelectField name="motorcycle" label="Motorcycle" defaultValue={leadValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><SelectField name="branch" label="Branch" defaultValue={leadValues?.branch ?? adminBranches[0]} options={adminBranches} />
+      <FormField name="customer" label="Customer name" defaultValue={leadValues?.customer ?? ""} maxLength={160} required /><FormField name="contact" label="Contact detail" defaultValue={leadValues?.contact ?? ""} maxLength={254} required />
+      <FormField name="email" label="Email address" type="email" defaultValue={leadValues?.email ?? ""} maxLength={254} />
+      <label className="admin-form-field"><span>Message</span><textarea name="message" rows={3} maxLength={1000} defaultValue={leadValues?.message ?? ""} /></label>
+      <div className="admin-form-row"><SelectField name="request" label="Inquiry type" defaultValue={leadValues?.request ?? "Availability"} options={["Availability", "Test ride", "Financing", "Visit", "Service"]} /><SelectField name="status" label="Lead status" defaultValue={leadValues?.status ?? "New"} options={requestStatuses} /></div>
+      <SelectField name="motorcycle" label="Motorcycle" defaultValue={leadValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><SelectField name="branch" label="Branch" defaultValue={leadValues?.branch ?? adminBranches[0]} options={branchOptions} />
     </>}
     {modal.kind === "sale" && <>
-      <FormField name="customer" label="Customer name" defaultValue={saleValues?.customer ?? ""} required /><SelectField name="motorcycle" label="Motorcycle" defaultValue={saleValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} />
-      <div className="admin-form-row"><FormField name="amountPhp" label="Sale amount (PHP)" type="number" min="1" defaultValue={saleValues?.amountPhp ?? ""} required /><FormField name="soldAt" label="Sale date" type="date" defaultValue={saleValues?.soldAt ?? new Date().toISOString().slice(0, 10)} required /></div>
-      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={saleValues?.branch ?? assignedStockBranch ?? adminBranches[0]} options={adminBranches} /><SelectField name="status" label="Status" defaultValue={saleValues?.status ?? "Completed"} options={saleStatuses} /></div>
+      <FormField name="customer" label="Customer name" defaultValue={saleValues?.customer ?? ""} maxLength={160} required /><SelectField name="motorcycle" label="Motorcycle" defaultValue={saleValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} />
+      <div className="admin-form-row"><FormField name="amountPhp" label="Sale amount (PHP)" type="number" min="1" max="100000000" defaultValue={saleValues?.amountPhp ?? ""} required /><FormField name="soldAt" label="Sale date" type="date" defaultValue={saleValues?.soldAt ?? new Date().toISOString().slice(0, 10)} required /></div>
+      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={saleValues?.branch ?? assignedStockBranch ?? adminBranches[0]} options={branchOptions} /><SelectField name="status" label="Status" defaultValue={saleValues?.status ?? "Completed"} options={saleStatuses} /></div>
     </>}
     {modal.kind === "service" && <>
-      <FormField name="customer" label="Customer name" defaultValue={serviceValues?.customer ?? ""} required /><FormField name="contact" label="Contact detail" defaultValue={serviceValues?.contact ?? ""} required />
-      <SelectField name="motorcycle" label="Motorcycle" defaultValue={serviceValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><FormField name="service" label="Service required" defaultValue={serviceValues?.service ?? "Routine maintenance"} required />
-      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={serviceValues?.branch ?? adminBranches[0]} options={adminBranches} /><FormField name="preferredDate" label="Preferred date" type="date" defaultValue={serviceValues?.preferredDate ?? new Date().toISOString().slice(0, 10)} required /></div>
+      <FormField name="customer" label="Customer name" defaultValue={serviceValues?.customer ?? ""} maxLength={160} required /><FormField name="contact" label="Contact detail" defaultValue={serviceValues?.contact ?? ""} maxLength={254} required />
+      <FormField name="email" label="Email address" type="email" defaultValue={serviceValues?.email ?? ""} maxLength={254} />
+      <SelectField name="motorcycle" label="Motorcycle" defaultValue={serviceValues?.motorcycle ?? motorcyclesInStock[0]} options={motorcyclesInStock} /><FormField name="service" label="Service required" defaultValue={serviceValues?.service ?? "Routine maintenance"} maxLength={160} required />
+      <div className="admin-form-row"><SelectField name="branch" label="Branch" defaultValue={serviceValues?.branch ?? adminBranches[0]} options={branchOptions} /><FormField name="preferredDate" label="Preferred date" type="date" defaultValue={serviceValues?.preferredDate ?? new Date().toISOString().slice(0, 10)} required /></div>
       <div className="admin-form-row"><FormField name="odometerKm" label="Odometer (km)" type="number" min="0" defaultValue={serviceValues?.odometerKm ?? ""} /><SelectField name="status" label="Status" defaultValue={serviceValues?.status ?? "Requested"} options={serviceStatuses} /></div>
     </>}
-    <p className="admin-modal-note">This record is only saved in this browser. Do not enter real customer data here.</p><footer><button type="button" className="admin-quiet-button" onClick={onClose}>Cancel</button><button className="admin-primary-button" type="submit"><Check size={15} aria-hidden="true" /> {editing ? "Save changes" : "Create record"}</button></footer>
+    <p className="admin-modal-note">{databaseMode === "database" ? "This record is saved to the configured MongoDB database." : "This record is saved only in this browser."}</p><footer><button type="button" className="admin-quiet-button" onClick={onClose}>Cancel</button><button className="admin-primary-button" type="submit"><Check size={15} aria-hidden="true" /> {editing ? "Save changes" : "Create record"}</button></footer>
   </form></section></div>;
 }
 
-function FormField({ name, label, defaultValue, type = "text", min, max, required = false }: { name: string; label: string; defaultValue: string | number; type?: string; min?: string; max?: string; required?: boolean }) {
-  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><input name={name} type={type} min={min} max={max} defaultValue={defaultValue} required={required} /></label>;
+function FormField({ name, label, defaultValue, type = "text", min, max, maxLength, required = false }: { name: string; label: string; defaultValue: string | number; type?: string; min?: string; max?: string; maxLength?: number; required?: boolean }) {
+  return <label className="admin-form-field"><span>{label}{required ? " *" : ""}</span><input name={name} type={type} min={min} max={max} maxLength={maxLength} defaultValue={defaultValue} required={required} /></label>;
 }
 
 function SelectField({ name, label, defaultValue, options }: { name: string; label: string; defaultValue: string; options: string[] }) {
-  return <label className="admin-form-field"><span>{label}</span><select name={name} defaultValue={defaultValue}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+  const selectOptions = options.includes(defaultValue) ? options : [defaultValue, ...options];
+  return <label className="admin-form-field"><span>{label}</span><select name={name} defaultValue={defaultValue}>{selectOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
 }
 
 function addWorkbookSheet(workbook: import("exceljs").Workbook, name: string, rows: Array<Array<string | number>>, widths: number[]) {

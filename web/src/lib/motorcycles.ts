@@ -1,3 +1,9 @@
+export type MotorcycleImage = {
+  url: string;
+  alt: string;
+  caption?: string;
+};
+
 export type Motorcycle = {
   slug: string;
   name: string;
@@ -13,8 +19,11 @@ export type Motorcycle = {
   badge: string;
   image: string;
   imageAlt: string;
+  images: MotorcycleImage[];
   description: string;
 };
+
+export type PublicMotorcycle = Motorcycle;
 
 export const motorcycles: Motorcycle[] = [
   {
@@ -32,6 +41,11 @@ export const motorcycles: Motorcycle[] = [
     badge: "Just arrived",
     image: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1200&q=85",
     imageAlt: "Classic black motorcycle parked outdoors",
+    images: [
+      { url: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1200&q=85", alt: "Classic black motorcycle parked outdoors", caption: "Front three-quarter view" },
+      { url: "https://images.unsplash.com/photo-1568772585407-9361f9bf3a87?auto=format&fit=crop&w=1200&q=85", alt: "Close-up of the Triumph Bonneville fuel tank and handlebars", caption: "Handlebar and tank detail" },
+      { url: "https://images.unsplash.com/photo-1523741543316-beb7fc7023d8?auto=format&fit=crop&w=1200&q=85", alt: "Motorcycle parked on a city street at sunset", caption: "Street-side styling" },
+    ],
     description: "A classic-inspired roadster for unhurried rides and everyday escapes. Confirm local specification, color, price, and availability with the dealership.",
   },
   {
@@ -49,6 +63,11 @@ export const motorcycles: Motorcycle[] = [
     badge: "Sample listing",
     image: "https://images.unsplash.com/photo-1558981403-c5f9899a28bc?auto=format&fit=crop&w=1200&q=85",
     imageAlt: "Sport motorcycle photographed from the side",
+    images: [
+      { url: "https://images.unsplash.com/photo-1558981403-c5f9899a28bc?auto=format&fit=crop&w=1200&q=85", alt: "Sport motorcycle photographed from the side", caption: "Side profile" },
+      { url: "https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=1200&q=85", alt: "Close-up of a sport motorcycle front fairing and lights", caption: "Front fairing detail" },
+      { url: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1200&q=85", alt: "Sport motorcycle parked in an urban setting", caption: "Urban stance" },
+    ],
     description: "A versatile sport-style motorcycle for commuting and weekend rides. Confirm local specification, color, price, and availability with the dealership.",
   },
   {
@@ -66,6 +85,11 @@ export const motorcycles: Motorcycle[] = [
     badge: "Low mileage",
     image: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1200&q=85",
     imageAlt: "Adventure motorcycle ready for a ride",
+    images: [
+      { url: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1200&q=85", alt: "Adventure motorcycle ready for a ride", caption: "Adventure-ready stance" },
+      { url: "https://images.unsplash.com/photo-1544636331-e26879cd4d9b?auto=format&fit=crop&w=1200&q=85", alt: "Motorcycle touring through countryside roads", caption: "Touring setup" },
+      { url: "https://images.unsplash.com/photo-1517849845537-4d257902454a?auto=format&fit=crop&w=1200&q=85", alt: "Adventure motorcycle parked against a mountain backdrop", caption: "Mountain trail view" },
+    ],
     description: "An adventure motorcycle shown here as an illustrative pre-owned listing. Confirm its history, condition, mileage, local specification, price, and availability before purchase.",
   },
   {
@@ -83,6 +107,11 @@ export const motorcycles: Motorcycle[] = [
     badge: "Sample listing",
     image: "https://images.unsplash.com/photo-1449426468159-d96dbf08f19f?auto=format&fit=crop&w=1200&q=85",
     imageAlt: "Vintage-inspired motorcycle on a country road",
+    images: [
+      { url: "https://images.unsplash.com/photo-1449426468159-d96dbf08f19f?auto=format&fit=crop&w=1200&q=85", alt: "Vintage-inspired motorcycle on a country road", caption: "Country road finish" },
+      { url: "https://images.unsplash.com/photo-1528629297340-d1d466945dc5?auto=format&fit=crop&w=1200&q=85", alt: "Retro motorcycle close-up with chrome details", caption: "Chrome detail" },
+      { url: "https://images.unsplash.com/photo-1517849845537-4d257902454a?auto=format&fit=crop&w=1200&q=85", alt: "Classic motorcycle parked outdoors with a warm evening sky", caption: "Evening pose" },
+    ],
     description: "A retro-styled motorcycle for relaxed city rides and scenic detours. Confirm local specification, color, price, and availability with the dealership.",
   },
   {
@@ -100,6 +129,11 @@ export const motorcycles: Motorcycle[] = [
     badge: "Sample listing",
     image: "https://images.unsplash.com/photo-1558981403-c5f9899a28bc?auto=format&fit=crop&w=1200&q=85",
     imageAlt: "Modern roadster motorcycle in a studio setting",
+    images: [
+      { url: "https://images.unsplash.com/photo-1558981403-c5f9899a28bc?auto=format&fit=crop&w=1200&q=85", alt: "Modern roadster motorcycle in a studio setting", caption: "Studio profile" },
+      { url: "https://images.unsplash.com/photo-1532298229144-0ec0c57515c7?auto=format&fit=crop&w=1200&q=85", alt: "Modern motorcycle front angle in a studio setup", caption: "Front-angle detail" },
+      { url: "https://images.unsplash.com/photo-1503376780353-7e6692767b70?auto=format&fit=crop&w=1200&q=85", alt: "Roadster motorcycle parked in a city lot", caption: "Street-ready look" },
+    ],
     description: "A modern naked roadster for riders who like a direct, upright feel. Confirm local specification, color, price, and availability with the dealership.",
   },
   {
@@ -117,6 +151,11 @@ export const motorcycles: Motorcycle[] = [
     badge: "Pre-owned sample",
     image: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1200&q=85",
     imageAlt: "Dark cruiser motorcycle at golden hour",
+    images: [
+      { url: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1200&q=85", alt: "Dark cruiser motorcycle at golden hour", caption: "Golden-hour cruiser" },
+      { url: "https://images.unsplash.com/photo-1528629297340-d1d466945dc5?auto=format&fit=crop&w=1200&q=85", alt: "Cruiser motorcycle close-up of the seat and tank", caption: "Seat and tank close-up" },
+      { url: "https://images.unsplash.com/photo-1517849845537-4d257902454a?auto=format&fit=crop&w=1200&q=85", alt: "Cruiser parked outdoors under warm light", caption: "Warm light stance" },
+    ],
     description: "A low-slung cruiser shown as an illustrative pre-owned listing. Confirm its history, condition, mileage, local specification, price, and availability before purchase.",
   },
 ];

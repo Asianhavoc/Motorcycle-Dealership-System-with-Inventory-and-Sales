@@ -2,19 +2,19 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, Gauge, MapPin, ShieldCheck } from "lucide-react";
 import { notFound } from "next/navigation";
-import { findMotorcycle, motorcycles, peso } from "@/lib/motorcycles";
+import MotorcycleGallery from "@/components/motorcycle-gallery";
+import { getStorefrontMotorcycle } from "@/lib/storefront-inventory";
+import { peso } from "@/lib/motorcycles";
 
 type MotorcyclePageProps = {
   params: Promise<{ slug: string }>;
 };
 
-export function generateStaticParams() {
-  return motorcycles.map(({ slug }) => ({ slug }));
-}
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: MotorcyclePageProps): Promise<Metadata> {
   const { slug } = await params;
-  const motorcycle = findMotorcycle(slug);
+  const { motorcycle } = await getStorefrontMotorcycle(slug);
   if (!motorcycle) return { title: "Motorcycle not found | Fieldwork Motors" };
   return {
     title: `${motorcycle.brand} ${motorcycle.name} | Fieldwork Motors`,
@@ -24,8 +24,11 @@ export async function generateMetadata({ params }: MotorcyclePageProps): Promise
 
 export default async function MotorcyclePage({ params }: MotorcyclePageProps) {
   const { slug } = await params;
-  const motorcycle = findMotorcycle(slug);
+  const { motorcycle, mode } = await getStorefrontMotorcycle(slug);
   if (!motorcycle) notFound();
+
+  const galleryImages = motorcycle.images.length ? motorcycle.images : [{ url: motorcycle.image, alt: motorcycle.imageAlt }];
+  const isSample = mode === "sample";
 
   return (
     <main className="detail-page">
@@ -34,15 +37,20 @@ export default async function MotorcyclePage({ params }: MotorcyclePageProps) {
         <span>/</span><span>{motorcycle.brand}</span><span>/</span><strong>{motorcycle.name}</strong>
       </div>
       <section className="detail-layout">
-        <div className="detail-photo" role="img" aria-label={motorcycle.imageAlt} style={{ backgroundImage: `url("${motorcycle.image}")` }}>
-          <span className="bike-badge">{motorcycle.badge}</span>
-          <span className="detail-photo-caption">FIELDWORK MOTORS · SAMPLE LISTING</span>
-        </div>
+        <MotorcycleGallery
+          images={galleryImages}
+          motorcycleName={`${motorcycle.brand} ${motorcycle.name}`}
+          badge={motorcycle.badge}
+          isSample={isSample}
+        />
         <div className="detail-copy">
           <p className="eyebrow eyebrow-muted">{motorcycle.brand} · {motorcycle.year} · {motorcycle.category}</p>
           <h1>{motorcycle.name}</h1>
           <p className="detail-condition">{motorcycle.condition} · {motorcycle.mileage}</p>
-          <div className="detail-price"><span>Illustrative sample price</span><strong>{peso.format(motorcycle.pricePhp)}</strong></div>
+          <div className="detail-price">
+            <span>{isSample ? "Illustrative sample price" : "Listed price"}</span>
+            <strong>{peso.format(motorcycle.pricePhp)}</strong>
+          </div>
           <p className="detail-description">{motorcycle.description}</p>
           <div className="detail-highlights">
             <span><Gauge aria-hidden="true" size={17} /> {motorcycle.engine}</span>
@@ -65,7 +73,11 @@ export default async function MotorcyclePage({ params }: MotorcyclePageProps) {
         <Link href="/branches"><span>COME SEE IT</span><strong>Choose a showroom <ArrowRight aria-hidden="true" size={16} /></strong></Link>
         <Link href="/after-sales"><span>OWNERSHIP</span><strong>Explore after-sales support <ArrowRight aria-hidden="true" size={16} /></strong></Link>
       </section>
-      <p className="demo-disclosure">Demo content only. This listing is not a live offer or confirmation of stock. Photos may not show the exact local variant.</p>
+      <p className="demo-disclosure">
+        {isSample
+          ? "Demo content only. This listing is not a live offer or confirmation of stock. Photos may not show the exact local variant."
+          : "Current public inventory listing. Confirm unit-specific details, condition, price, and availability with the dealership."}
+      </p>
     </main>
   );
 }

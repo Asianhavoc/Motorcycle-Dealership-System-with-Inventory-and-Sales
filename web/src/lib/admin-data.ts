@@ -1,4 +1,4 @@
-import { motorcycles } from "@/lib/motorcycles";
+import { motorcycles, type MotorcycleImage } from "@/lib/motorcycles";
 
 export type InventoryRecord = {
   id: string;
@@ -9,9 +9,15 @@ export type InventoryRecord = {
   engine: string;
   condition: "New" | "Pre-owned";
   category: string;
+  mileage: string;
+  color: string;
+  description: string;
   branch: string;
   stock: number;
   status: "Available" | "Reserved" | "Sold" | "Service";
+  image: string;
+  imageAlt: string;
+  images: MotorcycleImage[];
   updatedAt: string;
 };
 
@@ -19,9 +25,11 @@ export type LeadRecord = {
   id: string;
   customer: string;
   contact: string;
-  request: "Availability" | "Test ride" | "Financing" | "Visit";
+  request: "Availability" | "Test ride" | "Financing" | "Visit" | "Service";
   motorcycle: string;
   branch: string;
+  email?: string;
+  message?: string;
   status: "New" | "Contacted" | "Qualified" | "Closed";
   createdAt: string;
 };
@@ -40,6 +48,7 @@ export type ServiceRecord = {
   id: string;
   customer: string;
   contact: string;
+  email?: string;
   motorcycle: string;
   branch: string;
   service: string;
@@ -77,9 +86,15 @@ export function createSampleAdminData(): AdminData {
       engine: bike.engine,
       condition: bike.condition,
       category: bike.category,
+      mileage: bike.mileage,
+      color: bike.color,
+      description: bike.description,
       branch: adminBranches[index % adminBranches.length],
       stock: index === 0 ? 2 : 1,
       status: "Available",
+      image: bike.image,
+      imageAlt: bike.imageAlt,
+      images: bike.images.length ? bike.images : [{ url: bike.image, alt: bike.imageAlt }],
       updatedAt: dateDaysAgo(index + 1),
     })),
     leads: [

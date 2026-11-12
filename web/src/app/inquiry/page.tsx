@@ -17,7 +17,7 @@ export default async function InquiryPage({ searchParams }: InquiryPageProps) {
       <div className="page-intro">
         <p className="eyebrow"><span /> LET&apos;S TALK RIDES</p>
         <h1>Start a<br /><em>conversation.</em></h1>
-        <p>Tell us what you&apos;re looking for. This demo validates your request but won&apos;t send or store your personal information.</p>
+        <p>Tell us what you&apos;re looking for. With MongoDB configured, requests are saved for staff follow-up; otherwise they stay in this browser demo.</p>
       </div>
       <InquiryForm defaults={defaults} />
     </main>

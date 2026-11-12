@@ -14,19 +14,19 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Current scope
 
-- Browse, search, style-filter, and price-sort sample motorcycle listings in Philippine pesos.
+- Browse, search, style-filter, and price-sort motorcycles in Philippine pesos; MongoDB mode uses inventory records and local mode uses clearly labeled sample listings.
 - Filter the catalogue by make and open individual motorcycle detail pages.
 - Adjust an illustrative monthly financing estimate.
-- Search sample branch records and select a preferred branch.
+- Search illustrative branch records and enter a preferred branch in enquiry or service requests.
 - Prepare enquiries for availability, test rides, visits, financing, and service.
 - Request a sample service appointment with a preferred date, branch, and motorcycle.
 - View rider-guide drafts, event concepts, and sample catalogue makes on Stories & events.
 - Manage inventory, sales, customer inquiries, and service requests from `/admin`.
-- Create, edit, search, and delete records in the admin workspace; completed sample sales adjust matching branch stock.
+- Create, edit, search, and delete records in the admin workspace, including each motorcycle's gallery image URLs, alt text, and captions; completed sales adjust matching branch stock.
 - View revenue, average sale value, completed sales, available stock, open inquiries, service queue, and lead conversion metrics.
 - Export inventory, sales, inquiries, and service jobs together as an Excel workbook.
 
-Motorcycle details, prices, branch names, events, and prefilled local records are demo content. Without MongoDB configured, admin CRUD and public inquiry/service requests use this browser’s local storage only. In MongoDB mode the admin dashboard requires a password and reads/writes `inventory`, `leads`, `sales`, and `services` collections; public forms write to the lead/service collections. Database mode does not seed demo records automatically. Revenue sums completed sale records and is not accounting data; gross profit is unavailable until purchase cost is modeled.
+Motorcycle details, prices, branch names, events, and prefilled local records are illustrative until replaced with verified dealership data. Without MongoDB configured, admin CRUD and public inquiry/service requests use this browser’s local storage only. In MongoDB mode, the public catalogue and detail pages read from `inventory`; the password-protected admin dashboard reads and writes `inventory`, `leads`, `sales`, and `services`. Public request forms suggest MongoDB inventory when available and also accept a manually entered make and model. Motorcycle gallery URLs, alt text, and optional captions are stored with inventory records (image files are not uploaded). Public inquiry and service requests store the contact details and request information in MongoDB. The database is never seeded automatically; the admin can explicitly load fictional sample records only when all four collections are empty. Revenue sums completed sale records and is not accounting data; gross profit is unavailable until purchase cost is modeled.
 
 ## MongoDB development mode
 
