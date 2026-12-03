@@ -1,0 +1,25 @@
+[Unit]
+Description=Fieldwork Motors Next.js application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fieldwork
+Group=fieldwork
+WorkingDirectory=/opt/fieldwork-motors/web/.next/standalone
+EnvironmentFile=/etc/fieldwork-motors/production.env
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/fieldwork-motors/web/.next/standalone/.next/cache
+
+[Install]
+WantedBy=multi-user.target
